@@ -99,6 +99,26 @@ everything untracked, and `.gitkeep` placeholders are shown as 0 B, which is acc
 
 ### Additional defect found during the work
 
+### Two further defects found by CI, after the first push
+
+The first push failed three checks. Both causes were real defects in what I had just written, not
+infrastructure noise:
+
+**The generated map depended on the environment that produced it.** The document printed *how* the
+reference was resolved — `(resolved from current Git branch)` on a laptop, `(resolved from GITHUB_HEAD_REF
+(pull request source branch))` in CI. Same branch name, different words, so a map committed from a
+developer checkout could never match the one CI regenerated, and the failure looked like a stale map
+rather than an environment-dependent artifact. The method now lives only in `--print-ref` output for a
+human; the committed file carries the reference alone.
+
+**The tests were environment-sensitive.** `run_generator()` inherited the ambient environment, so
+`test_detached_head_emits_no_branch` read `GITHUB_REF` from the infrastructure running the suite. It passed
+locally and failed in CI on the first run — the classic "works on my machine" failure, in the tests for a
+tool whose whole job is reproducible output. `run_generator()` now strips `GITHUB_HEAD_REF`, `GITHUB_REF`
+and `SELF_REPO_REF` before applying the per-test overrides, so each test states the conditions it depends
+on. Verified by running the full suite under simulated GitHub Actions variables: **160 passed** both with
+and without them.
+
 **The route-count claim was unverifiable.** Nothing checked that 19 was still true. `validate.yml` now
 derives the count from `r.add(...)` calls in the router and fails if `docs/api.md` disagrees, or if a `/v1`
 route is absent from the reference.
@@ -111,7 +131,7 @@ route is absent from the reference.
 |---|---|
 | `scripts/repo-map.py` | Rewritten: `lstat`-based inspection, bounded reads, `-z` parsing, reference resolution, encoded URLs, dead code removed |
 | `docs/REPOSITORY_MAP.md` | Regenerated (never hand-edited) |
-| `tests/unit/test_repo_map.py` | New: 27 tests |
+| `tests/unit/test_repo_map.py` | New: 28 tests |
 | `reports/repository-map-audit.md` | New: findings |
 | `reports/repository-map-fix-report.md` | New: this document |
 | `README.md` | Branch placeholders, no archive size, new route/verification notes |
@@ -126,10 +146,11 @@ route is absent from the reference.
 | Check | Command | Result |
 |---|---|---|
 | Python compilation | `python -m compileall -q infrastructure scripts tests` | **exit 0** |
-| Repository-map tests | `pytest tests/unit/test_repo_map.py -q` | **27 passed** |
+| Repository-map tests | `pytest tests/unit/test_repo_map.py -q` | **28 passed** |
 | Map regeneration | `python scripts/repo-map.py` | **exit 0**, 263 lines |
 | Stale check | `python scripts/repo-map.py --check` | **exit 0** |
-| Full unit suite | `pytest tests -q` | **159 passed, 6 skipped** |
+| Full unit suite | `pytest tests -q` | **160 passed, 6 skipped** |
+| Full suite under simulated CI env | `GITHUB_REF=… GITHUB_HEAD_REF=… GITHUB_ACTIONS=true pytest tests -q` | **160 passed, 6 skipped** |
 | Privileged integration | `SELF_TEST_PRIVILEGED=1 pytest tests/integration -q` | **6 passed** |
 | Shell syntax | `for s in scripts/*.sh scripts/recovery/*.sh; do sh -n "$s"; done` | **exit 0** |
 | TOML parse | all tracked `*.toml` | **15 parse** |
@@ -190,21 +211,22 @@ There are **no tracked symlinks** (`git ls-files -s` shows zero mode `120000`).
 
 ## 6. Remaining limitations
 
-1. **`--check` compares against the reference resolved in the current environment.** Run it on `main` after
-   merging and the reference changes, so the map differs — by design, since the links must follow the
-   branch. CI resolves its own reference from `GITHUB_HEAD_REF`/`GITHUB_REF`, so the check is stable there.
-   A local `--check` on a detached HEAD will differ from a branch checkout for exactly this reason.
-2. **Nothing detects a symlink added *after* the map is generated** — the guard is in the generator, and CI
+1. **Nothing detects a symlink added *after* the map is generated** — the guard is in the generator, and CI
    re-runs it, so a link introduced in the same pull request is caught. A link introduced on a machine
    without CI would only be caught on the next run.
-3. **The generator reads the first 4 KiB only.** A file whose description appears after a very long header
+2. **The generator reads the first 4 KiB only.** A file whose description appears after a very long header
    block gets no hint. This is a deliberate trade: unbounded reading to improve a cosmetic field is not
    worth it.
-4. **Historical audit reports still cite files that no longer exist** (`reports/security-audit.md` and
+3. **Historical audit reports still cite files that no longer exist** (`reports/security-audit.md` and
    `reports/implementation-roadmap.md` mention scripts and tests that were later removed or renamed). These
    are records of what was true when written; rewriting them would falsify the record. They are excluded
    from the live-link check rather than "fixed".
-5. **`docs/REPOSITORY_MAP.md` is English-only**, like the rest of the repository.
+4. **`docs/REPOSITORY_MAP.md` is English-only**, like the rest of the repository.
+
+**Note on the reference:** the map's links follow whatever branch it was generated on, so running
+`--check` on `main` after a merge will differ from a branch checkout. That is intended — the links must
+point at the tree a reader can actually fetch — and CI resolves its own reference, so the check is stable
+there.
 
 ---
 

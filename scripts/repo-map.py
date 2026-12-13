@@ -472,7 +472,10 @@ def render(reference: str | None, how: str, slug: str) -> str:
         tarball = f"https://codeload.github.com/{slug}/tar.gz/refs/heads/{encoded}"
         contents = f"https://api.github.com/repos/{slug}/contents/<path>?ref={encoded}"
         browse = f"{base}/tree/{encoded}"
-        add(f"Reference used for these links: `{reference}` (resolved from {how}).")
+        # Only the reference, never how it was found: the *method* differs between a developer checkout
+        # and CI ("current Git branch" vs "GITHUB_HEAD_REF"), which would make the committed file
+        # impossible to reproduce in both places. The method is reported by --print-ref.
+        add(f"Reference used for these links: `{reference}`.")
     else:
         # No trustworthy reference: emit repository-level URLs only. Never invent a branch.
         tarball = None

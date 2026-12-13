@@ -89,13 +89,27 @@ def fixture_repo(tmp_path: Path):
     return root
 
 
+# Variables that change how the generator resolves a reference. Tests must control them, because the
+# suite itself runs under GitHub Actions, where several are genuinely set: a test asserting "detached HEAD
+# emits no branch" would otherwise read GITHUB_HEAD_REF from the infrastructure running the test and fail
+# for a reason that has nothing to do with the fixture.
+REFERENCE_ENV = ("GITHUB_HEAD_REF", "GITHUB_REF", "SELF_REPO_REF")
+
+
 def run_generator(root: Path, *args: str, env: dict[str, str] | None = None):
-    """Invoke the generator as a subprocess, the way CI does."""
+    """Invoke the generator in a controlled environment.
+
+    The ambient environment is *stripped* of reference-affecting variables before ``env`` is applied, so
+    each test states exactly the conditions it depends on. Without this the suite is environment-sensitive:
+    it passed locally and failed in CI on the very first run, because CI exports GITHUB_HEAD_REF and a
+    developer shell does not.
+    """
+    base = {k: v for k, v in os.environ.items() if k not in REFERENCE_ENV}
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--root", str(root), *args],
         capture_output=True,
         text=True,
-        env={**os.environ, **(env or {})},
+        env={**base, **(env or {})},
         check=False,
     )
 
@@ -479,3 +493,30 @@ def test_python_module_docstring_becomes_the_hint(fixture_repo: Path) -> None:
     module = load_module()
     source = fixture_repo / "infrastructure" / "core" / "config.py"
     assert module.read_first_line(source) == "Configuration loading."
+
+
+def test_output_does_not_depend_on_how_the_reference_was_found(fixture_repo: Path) -> None:
+    """Regression: the map printed *how* the reference was resolved, which broke `--check` in CI.
+
+    A developer checkout resolves "current Git branch"; CI resolves "GITHUB_HEAD_REF (pull request source
+    branch)". Same branch name, different words, so a map committed from a laptop could never match the one
+    CI regenerated — and the failure looked like a stale map rather than an environment-dependent artifact.
+
+    The resolution method belongs in `--print-ref` output for a human, not in a committed file.
+    """
+    local = run_generator(fixture_repo)
+    assert local.returncode == 0, local.stderr
+    committed = (fixture_repo / "docs" / "REPOSITORY_MAP.md").read_text()
+
+    # Regenerate as CI would: a pull-request event pointing at the same branch.
+    ci = run_generator(fixture_repo, env={"GITHUB_HEAD_REF": "test-branch", "GITHUB_REF": "refs/pull/1/merge"})
+    assert ci.returncode == 0, ci.stderr
+    in_ci = (fixture_repo / "docs" / "REPOSITORY_MAP.md").read_text()
+
+    assert committed == in_ci, (
+        "the generated map depends on the environment that produced it, so --check cannot pass in both"
+    )
+
+    # The method is still available for a human.
+    described = run_generator(fixture_repo, "--print-ref", env={"GITHUB_HEAD_REF": "test-branch"})
+    assert "GITHUB_HEAD_REF" in described.stdout

@@ -21,7 +21,7 @@ Reading the implementation first will make it look more complete than it is. The
 
 The repository is public. No authentication is required for any of these.
 
-Reference used for these links: `arena/beaa36f9-dev-environment` (resolved from current Git branch).
+Reference used for these links: `arena/beaa36f9-dev-environment`.
 
 ```
 # whole tree as a tarball: one request for every file
@@ -76,7 +76,7 @@ opened.
 | `reports/network-audit.md` | 10 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 | `reports/progress.md` | 23 KB | inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is |
 | `reports/repository-map-audit.md` | 8 KB | `reports/progress.md`, `docs/*.md`, `SECURITY.md`, `CHANGELOG.md`, and `.github/workflows/`. |
-| `reports/repository-map-fix-report.md` | 11 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
+| `reports/repository-map-fix-report.md` | 12 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
 | `reports/security-audit.md` | 9 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 
 ### Documentation
@@ -196,7 +196,7 @@ opened.
 | `tests/unit/test_cli.py` | 7 KB | Tests for the ``self`` CLI. |
 | `tests/unit/test_core.py` | 9 KB | Tests for host capability detection and configuration loading. |
 | `tests/unit/test_monitoring.py` | 13 KB | Tests for infrastructure.monitoring. |
-| `tests/unit/test_repo_map.py` | 20 KB | Tests for ``scripts/repo-map.py``. |
+| `tests/unit/test_repo_map.py` | 22 KB | Tests for ``scripts/repo-map.py``. |
 | `tests/unit/test_storage.py` | 10 KB | Durable-state tests: SQLite persistence, schema, audit and recovery. |
 
 ### Tooling and CI
@@ -212,7 +212,7 @@ opened.
 | `scripts/cleanup-mounts.sh` | 2 KB | set -eu |
 | `scripts/install.sh` | 7 KB | set -eu |
 | `scripts/recovery/recover.sh` | 7 KB | set -eu |
-| `scripts/repo-map.py` | 24 KB | Generate ``docs/REPOSITORY_MAP.md`` — a single file that lets an AI read this repository. |
+| `scripts/repo-map.py` | 25 KB | Generate ``docs/REPOSITORY_MAP.md`` — a single file that lets an AI read this repository. |
 | `scripts/run-tests.sh` | 1 KB | set -eu |
 | `scripts/self` | 446 B | set -eu |
 
