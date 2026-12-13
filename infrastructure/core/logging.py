@@ -127,9 +127,30 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(f"self.{name}")
 
 
+#: Attributes that already exist on ``logging.LogRecord``.  Passing any of these in ``extra`` raises
+#: ``KeyError: Attempt to overwrite ...
+#: the caller changes, and it surfaced only once logging was actually configured.
+_RESERVED_LOG_ATTRS = frozenset(
+    {
+        "args", "asctime", "created", "exc_info", "exc_text", "filename", "funcName",
+        "levelname", "levelno", "lineno", "message", "module", "msecs", "msg", "name",
+        "pathname", "process", "processName", "relativeCreated", "stack_info",
+        "thread", "threadName", "taskName",
+    }
+)
+
+
 def log_event(logger: logging.Logger, level: int, event: str, message: str, **fields: Any) -> None:
-    """Emit a structured event; ``fields`` become top-level JSON keys."""
-    extra = dict(fields)
+    """Emit a structured event; ``fields`` become top-level JSON keys.
+
+    Reserved ``LogRecord`` attributes are namespaced as ``field_<name>`` instead of raising.
+    A logging call must never be able to take down the operation it is describing — that is exactly
+    the kind of failure that only shows up under load, in the code path nobody tests.
+    """
+    extra: dict[str, Any] = {
+        ("field_" + key if key in _RESERVED_LOG_ATTRS else key): value
+        for key, value in fields.items()
+    }
     extra["event"] = event
     logger.log(level, message, extra=extra)
 

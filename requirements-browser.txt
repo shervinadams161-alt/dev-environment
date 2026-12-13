@@ -1,0 +1,11 @@
+# Node runtime for isolated browser automation (installed with `npm`, not pip).
+#
+# These are the exact versions provisioned and verified on 2026-12-13. The browser is ~256 MB and is
+# staged into var/images/browser; it is not a Python dependency and is fetched lazily by
+# `infrastructure/browser/provision.py` on first use.
+#
+# Why these packages: Playwright's own browser download (cdn.playwright.dev) is blocked by the egress
+# allowlist, so the Chromium binary comes from @sparticuz/chromium (an npm tarball) and is driven by
+# playwright-core, which ships no browsers of its own.
+@sparticuz/chromium@131.0.1
+playwright-core@1.49.1

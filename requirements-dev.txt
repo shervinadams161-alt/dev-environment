@@ -1,0 +1,13 @@
+# Development and test requirements (not needed to run SELF).
+#
+# Pinned exactly. Verified on 2026-12-13 with Python 3.11.2 / pytest 9.2.0.
+# Install with:  scripts/install.sh --dev
+#
+# Why a venv and not `pip install --user`: PEP 668 marks this image's system Python as externally
+# managed, which is correct. A project venv keeps SELF's tooling out of the system interpreter and
+# makes the test environment reproducible.
+pytest==9.2.0
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0

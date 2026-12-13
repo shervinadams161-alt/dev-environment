@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -391,11 +391,22 @@ class Settings:
         ):
             path.mkdir(parents=True, exist_ok=True)
 
+    @staticmethod
+    def _fields(obj: Any) -> dict[str, Any]:
+        """Field mapping for a slotted dataclass.
+
+        ``vars()`` raises ``TypeError`` on ``slots=True`` dataclasses, which is what every config
+        section here is.  ``dataclasses.fields()`` works for both slotted and dict-backed classes.
+        """
+        if hasattr(obj, "__dict__"):
+            return dict(vars(obj))
+        return {f.name: getattr(obj, f.name) for f in fields(obj)}
+
     def to_dict(self) -> dict[str, Any]:
         """Serialisable snapshot with secrets masked (safe for logs and /v1/config)."""
         return {
-            "paths": {k: str(v) for k, v in vars(self.paths).items()},
-            "limits": vars(self.limits),
+            "paths": {k: str(v) for k, v in self._fields(self.paths).items()},
+            "limits": self._fields(self.limits),
             "api": {
                 "bind": self.api.bind,
                 "port": self.api.port,
@@ -413,10 +424,10 @@ class Settings:
                 if self.network.allowlist_file
                 else None,
             },
-            "runtime": vars(self.runtime),
-            "observability": vars(self.observability),
-            "storage": vars(self.storage),
-            "browser": vars(self.browser),
+            "runtime": self._fields(self.runtime),
+            "observability": self._fields(self.observability),
+            "storage": self._fields(self.storage),
+            "browser": self._fields(self.browser),
             "environment_profile": self.environment_profile,
             "source_file": str(self.source_file) if self.source_file else None,
         }

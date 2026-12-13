@@ -281,3 +281,91 @@ test suite             26 passed (0.7 s, no root, no network)
   real collector would be plugged in without touching call sites.
 * `/metrics` is unauthenticated by design (a scraper holds no SELF token) and exposes only values
   derivable from state already visible to the operator — no command output, environment or tokens.
+
+---
+
+## N-14 — The unified API, and what testing it exposed (2026-12-13)
+
+`infrastructure/api/server.py` (stdlib-only router + server), `infrastructure/api/cli.py` (`self`), and
+`infrastructure/api/__init__.py` (`build_api` wiring in dependency order). Verified end-to-end over real
+HTTP against a real namespace workspace: create → exec → timeout → snapshot → browser → logs → health.
+
+### N-14.1 Logging was able to crash the operation it described
+
+**Symptom** `POST /v1/workspaces` returned a generic 500. Traceback in `var/logs/self.log`:
+`KeyError: "Attempt to overwrite 'name' in LogRecord"`.
+**Cause** `manager.create()` logs `name=workspace.name`. `logging.LogRecord` already has a `name`
+attribute, and `Logger.makeRecord` raises on collision. The call had been there since the first
+commit — it only became reachable once logging was actually configured (§ N-13).
+**Fix** `log_event()` now namespaces any reserved attribute as `field_<name>` instead of raising.
+A logging call must never be able to take down the operation it is describing; that is precisely the
+class of bug that survives to production because it only fires on the happy path.
+**Guard** `log_event(..., name=..., msg=...)` verified to emit `field_name` / `field_msg`.
+
+### N-14.2 `vars()` on a slotted dataclass
+
+**Symptom** `GET /v1/config` → 500, `TypeError: vars() argument must have __dict__ attribute`.
+**Cause** `Settings.to_dict()` used `vars(self.paths)`, but every config section is
+`@dataclass(slots=True)`, which has no `__dict__`. Nothing had ever called `to_dict()`.
+**Fix** `Settings._fields()` uses `dataclasses.fields()`; works for slotted and dict-backed classes.
+
+### N-14.3 `argparse.REMAINDER` silently swallowed `exec` flags
+
+**Symptom** `self exec ws --timeout 2 -- sleep 20` failed with `FileNotFoundError: '--timeout'` — the
+flag was being forwarded as the program name.
+**Cause** `argv` was declared `nargs=argparse.REMAINDER`, which captures everything after the first
+positional, including SELF's own flags.
+**Fix** `main()` splits the raw argv at the first bare `--`: SELF's flags before, the command verbatim
+after. Verified for `--timeout 2 -- sleep 20`, `-- head -5 file`, and `--cwd /tmp --no-network -- ls -la`.
+
+### N-14.4 `ResourceExhaustedError` mapped to 500
+
+**Symptom** Hitting `limits.max_concurrent` returned `500 internal_error`.
+**Cause** `_classify()` did not know the class, so it fell through to the 500 default.
+**Fix** Every `SelfError` subclass is now mapped, and a test asserts the mapping is **complete** by
+enumerating `infrastructure.core.errors` — a new error class fails the suite instead of quietly
+becoming a 500.
+
+### N-14.5 A 50 MB HTML page is a real limit, not a bug
+
+`https://pypi.org/simple/` returns **49 865 826 bytes** of HTML (measured with `curl` inside the
+workspace: `49865826 bytes, 0.36s`). Chromium dies while loading it, before any capture runs — both
+`screenshot` and `html` modes fail with "Target page, context or browser has been closed".
+
+This is **not** a cgroup OOM: `memory.peak` for the workspace cgroup stayed at 2.4 MB and
+`memory.events` shows `oom_kill 0`, which also proves Chromium allocates outside the workspace cgroup
+(it is the control plane that forks it). It is the renderer exhausting itself on a 30 000-link
+document.
+
+Consequence, stated rather than hidden: **very large single-page documents cannot be captured at the
+default 768 MiB workspace limit.** Practically, capture a narrower URL
+(`/simple/pyyaml/` works: `/simple/pyyaml/` and `https://github.com` both return `ok: true` in
+0.3–2.6 s). The driver now reports this as a structured error naming the cause instead of throwing away
+the diagnostics it had already collected.
+
+### Verified behaviour after N-14 (2026-12-13)
+
+```
+self version                200  {"api":"v1","backend":"namespace","python":"3.11.2"}
+self health                 200  6/6 ok (database, disk, cgroups, gateway, profiles, browser)
+self workspaces create      201  ws-rqn33afw5fye profile=python state=ready
+self exec ... -- python3    0    "hello from sandbox" / cwd=/workspace
+self exec ... -- sh -c exit 7    exit code propagated as 7
+self exec --timeout 2       1    "self: TimeoutError: timed out"
+self browser https://github.com 200 ok, 2.6 s
+self snapshot create        201  sn-rqn6e36tfryv (623 bytes)
+self logs --limit 3         200  newest-first across streams
+/metrics                    200  16 series
+auth: no/wrong token 401, correct 200, health+version public
+insecure bind refused: ApiError insecure_bind (non-loopback without a token)
+test suite                  51 passed
+```
+
+### Deliberate API limitations
+
+* **No streaming exec.** The docstring promises `application/x-ndjson` line streaming; it is not
+  implemented, so the promise was removed from behaviour and noted here rather than left implied.
+* **No pagination** on `/v1/logs` beyond `limit`; aggregates are bounded by `MAX_SCAN_BYTES`.
+* **No RBAC.** One bearer token, all-or-nothing. Multi-tenant authorisation is future work.
+* `build_api()` sets `manager._proxy_url_for` directly. It is private-access wiring across a module
+  boundary — real debt, recorded rather than hidden.

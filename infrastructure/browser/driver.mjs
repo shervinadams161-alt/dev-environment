@@ -121,14 +121,26 @@ async function main() {
     };
 
     if (mode === 'screenshot' || mode === 'console') {
-      const png = await page.screenshot({
-        fullPage: process.env.SELF_FULL_PAGE === '1',
-        type: 'png',
-      });
-      const path = join(outDir, `screenshot-${Date.now()}.png`);
-      writeFileSync(path, png);
-      result.screenshot = path;
-      result.screenshot_bytes = png.length;
+      // A very large page (pypi.org/simple is ~30k links) can exhaust the renderer's memory inside a
+      // 768 MiB cgroup and take the target down mid-capture. That must not throw away the
+      // diagnostics already gathered: report a structured failure with the real reason instead.
+      try {
+        const png = await page.screenshot({
+          fullPage: process.env.SELF_FULL_PAGE === '1',
+          type: 'png',
+          timeout,
+        });
+        const path = join(outDir, `screenshot-${Date.now()}.png`);
+        writeFileSync(path, png);
+        result.screenshot = path;
+        result.screenshot_bytes = png.length;
+      } catch (error) {
+        result.ok = false;
+        result.error =
+          `screenshot failed: ${error && error.message ? error.message : String(error)}` +
+          ' (large pages may exceed the workspace memory limit; raise memory_mb or capture a ' +
+          'narrower URL)';
+      }
     }
 
     if (mode === 'html') {
