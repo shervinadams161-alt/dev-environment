@@ -48,6 +48,15 @@ allow = []                  # no egress at all
 # "cdn.playwright.dev"          # Playwright browser CDN      -> reports/network-audit.md §3
 # "deb.debian.org"              # Debian apt mirror            -> reports/environment-audit.md DL-1
 # "security.debian.org"         # Debian security updates      -> DL-1
+#
+# GitHub's asset CDN. DNS resolves and TCP connects, but the TLS handshake is reset by the provider
+# egress layer (verified 2026-12-13 from *outside* SELF's gateway too — `curl` to these hosts returns
+# 000 / SSL_ERROR_SYSCALL while https://github.com/ returns 200). Consequence: github.com loads and
+# renders, but unstyled, because its CSS/fonts/images live on these hosts.
+# "github.githubassets.com"     # GitHub CSS/JS/avatars       -> reports/network-audit.md §4
+# "avatars.githubusercontent.com"   # user avatars            -> §4
+# "raw.githubusercontent.com"       # raw file content        -> §4
+# "objects.githubusercontent.com"   # release assets          -> §4
 # "static.rust-lang.org"        # Rust toolchain               -> AP-4
 # "proxy.golang.org"            # Go modules                   -> AP-4
 # "repo1.maven.org"             # Maven Central                -> AP-4

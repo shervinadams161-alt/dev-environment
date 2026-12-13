@@ -28,3 +28,5 @@ __pycache__/
 .pytest_cache/
 node_modules/
 *.log
+var/state/*
+!var/state/.gitkeep

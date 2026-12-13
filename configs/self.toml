@@ -63,3 +63,13 @@ snapshots_per_workspace = 10
 postgres_enabled = false   # PyPI `pgserver` wheel is present; enable per project
 redis_enabled = false      # PyPI `redislite` wheel is present; enable per project
 object_store = "local"     # local | s3 (s3 needs a reachable endpoint; none here)
+
+[browser]
+enabled = true
+# All TLS in this environment terminates at the provider egress proxy, which re-signs with its own
+# CA. Chromium does not read the merged bundle (unlike curl/python/node) and its NSS store cannot be
+# provisioned without apt. Enabling this relaxes verification for the *sandboxed* browser process
+# only. It is logged on every use; leave false unless you need https browsing to render.
+trust_intercepted_tls = true
+viewport = "1280x720"
+timeout_s = 120

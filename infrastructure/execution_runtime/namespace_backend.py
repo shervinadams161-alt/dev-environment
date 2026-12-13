@@ -164,13 +164,43 @@ class SandboxPreparer:
             target.write_text(content, encoding="utf-8")
             os.chmod(target, 0o644)
         # Copy (never bind) the CA bundle so a workspace cannot alter host trust.
-        src = Path("/etc/ssl/certs/ca-certificates.crt")
+        # Candidates are tried in order: the merged bundle, the provider-injected trust store, and
+        # the hashed directory.  Missing this produced `ERR_CERT_AUTHORITY_INVALID` in the browser
+        # because the egress proxy's TLS inspection certificate is provider-specific.
         dst = etc / "ssl" / "certs" / "ca-certificates.crt"
-        if src.exists():
+        candidates = (
+            Path("/etc/ssl/certs/ca-certificates.crt"),
+            Path("/e2b/certs/ca-certificates.crt"),
+            Path("/usr/local/share/ca-certificates/ca-certificates.crt"),
+        )
+        copied: list[bytes] = []
+        for candidate in candidates:
             try:
-                shutil.copyfile(src, dst)
+                if candidate.is_file():
+                    copied.append(candidate.read_bytes())
+            except OSError:  # pragma: no cover
+                continue
+        hashed = Path("/etc/ssl/certs")
+        try:
+            for entry in sorted(hashed.glob("*.pem"))[:200]:
+                copied.append(entry.read_bytes())
+        except OSError:  # pragma: no cover
+            pass
+        if copied:
+            try:
+                dst.write_bytes(b"\n".join(dict.fromkeys(copied)))
+                os.chmod(dst, 0o644)
             except OSError:  # pragma: no cover
                 pass
+        # Point the conventional variables at the copied bundle inside the sandbox.
+        for name, value in (
+            ("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt"),
+            ("REQUESTS_CA_BUNDLE", "/etc/ssl/certs/ca-certificates.crt"),
+            ("NODE_EXTRA_CA_CERTS", "/etc/ssl/certs/ca-certificates.crt"),
+            ("CURL_CA_BUNDLE", "/etc/ssl/certs/ca-certificates.crt"),
+            ("GIT_SSL_CAINFO", "/etc/ssl/certs/ca-certificates.crt"),
+        ):
+            write_env_line(etc, name, value)
 
     def _write_entry_script(self) -> None:
         """Always rewrite: the script is generated code, never user state."""
@@ -206,6 +236,14 @@ class SandboxPreparer:
         if not keep_logs:
             _rmtree(self.layout.logs)
         _rmtree(self.layout.state)
+
+
+def write_env_line(etc: Path, name: str, value: str) -> None:
+    """Append a KEY=value line to the sandbox's environment defaults file."""
+    target = etc / "self-env-defaults"
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(f"export {name}={value}\n")
+    os.chmod(target, 0o644)
 
 
 def _unmount_all(root: Path) -> None:
@@ -319,6 +357,7 @@ fi
 exec chroot "$R" /bin/sh -c '
 set -eu
 set -a
+[ -f /etc/self-env-defaults ] && . /etc/self-env-defaults
 . /run/self-env
 set +a
 cd "${SELF_CWD:-/workspace}" 2>/dev/null || cd /

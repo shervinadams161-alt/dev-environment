@@ -193,6 +193,30 @@ class ObservabilityConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class BrowserConfig:
+    """Isolated browser automation.
+
+    ``trust_intercepted_tls`` exists because this environment terminates all TLS at the provider
+    egress proxy, which re-signs certificates with its own CA.  Chromium (unlike curl, Python and
+    Node) does not read the merged bundle, and its NSS store cannot be provisioned here.  Enabling
+    this relaxes certificate verification *for the sandboxed browser process only*, which has no
+    route except the allowlisting gateway.  It is off by default and every relaxation is logged.
+    """
+
+    enabled: bool = True
+    trust_intercepted_tls: bool = False
+    viewport: str = "1280x720"
+    timeout_s: int = 120
+
+    def validate(self) -> None:
+        parts = self.viewport.lower().split("x")
+        if len(parts) != 2 or not all(part.isdigit() and int(part) > 0 for part in parts):
+            raise ConfigError(f"invalid browser viewport: {self.viewport!r}")
+        if not 5 <= self.timeout_s <= 900:
+            raise ConfigError("browser.timeout_s out of range (5..900)")
+
+
+@dataclass(frozen=True, slots=True)
 class StorageConfig:
     artifact_quota_mb: int = 5120
     snapshots_per_workspace: int = 10
@@ -212,6 +236,7 @@ class Settings:
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
+    browser: BrowserConfig = field(default_factory=BrowserConfig)
     environment_profile: str = "base"
     source_file: Path | None = None
 
@@ -302,6 +327,16 @@ class Settings:
             object_store=str(_get(raw, "storage.object_store", "local")),
         )
 
+        browser = BrowserConfig(
+            enabled=_env_bool("BROWSER_ENABLED", bool(_get(raw, "browser.enabled", True))),
+            trust_intercepted_tls=_env_bool(
+                "BROWSER_TRUST_INTERCEPTED_TLS",
+                bool(_get(raw, "browser.trust_intercepted_tls", False)),
+            ),
+            viewport=str(_get(raw, "browser.viewport", "1280x720")),
+            timeout_s=_env_int("BROWSER_TIMEOUT_S", int(_get(raw, "browser.timeout_s", 120))),
+        )
+
         settings = Settings(
             paths=paths,
             limits=limits,
@@ -310,6 +345,7 @@ class Settings:
             runtime=runtime,
             observability=observability,
             storage=storage,
+            browser=browser,
             environment_profile=_env("ENVIRONMENT_PROFILE")
             or str(_get(raw, "defaults.environment_profile", "base")),
             source_file=candidate if candidate and candidate.exists() else None,
@@ -324,6 +360,7 @@ class Settings:
         self.network.validate()
         self.runtime.validate()
         self.observability.validate()
+        self.browser.validate()
         if self.limits.max_output_bytes > 64 * 1024 * 1024:
             raise ConfigError("limits.max_output_bytes must be <= 64 MiB")
 
@@ -332,7 +369,8 @@ class Settings:
         nested = {k: v for k, v in kwargs.items() if isinstance(v, (LimitsConfig, ApiConfig,
                                                                    NetworkConfig, RuntimeConfig,
                                                                    ObservabilityConfig,
-                                                                   StorageConfig))}
+                                                                   StorageConfig,
+                                                                   BrowserConfig))}
         flat = {k: v for k, v in kwargs.items() if k not in nested}
         updated = replace(self, **flat) if flat else self
         if nested:
@@ -378,6 +416,7 @@ class Settings:
             "runtime": vars(self.runtime),
             "observability": vars(self.observability),
             "storage": vars(self.storage),
+            "browser": vars(self.browser),
             "environment_profile": self.environment_profile,
             "source_file": str(self.source_file) if self.source_file else None,
         }
@@ -421,6 +460,7 @@ __all__ = [
     "RuntimeConfig",
     "ObservabilityConfig",
     "StorageConfig",
+    "BrowserConfig",
     "get_settings",
     "reset_settings_cache",
     "ENV_PREFIX",
