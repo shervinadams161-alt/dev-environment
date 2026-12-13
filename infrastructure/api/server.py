@@ -209,6 +209,8 @@ class SelfApiServer:
         r.add("POST", "/v1/workspaces/{wid}/exec", self._exec)
         r.add("POST", "/v1/workspaces/{wid}/snapshot", self._snapshot)
         r.add("GET", "/v1/workspaces/{wid}/snapshots", self._list_snapshots)
+        r.add("GET", "/v1/workspaces/{wid}/files", self._read_file)
+        r.add("GET", "/v1/workspaces/{wid}/usage", self._usage)
         r.add("POST", "/v1/workspaces/{wid}/toolchain", self._install_toolchain)
         r.add("POST", "/v1/browser", self._browser_run)
         r.add("GET", "/v1/logs", self._logs)
@@ -437,6 +439,105 @@ class SelfApiServer:
         workspace = self.manager.resolve(params["wid"])
         result = self.manager.install_toolchain(workspace.id, name)
         return Response(200, {"toolchain": result})
+
+    def _read_file(self, request: Request, params: dict[str, str]) -> Response:
+        """Read a file from the workspace project tree.
+
+        Path handling is the security-relevant part, so it is explicit:
+
+        * The path is resolved **inside** the workspace project directory and the result is checked to
+          still be inside it — ``resolve()`` collapses ``..`` and follows symlinks, so a symlink cannot
+          be used to walk out. This is a real risk here because the agent can create symlinks.
+        * Size is capped so one call cannot pull a multi-gigabyte artifact into memory.
+        * Binary content is refused rather than mangled through UTF-8.
+        """
+        workspace = self.manager.resolve(params["wid"])
+        raw = request.query_one("path")
+        if not raw:
+            raise ApiError(400, "invalid_path", "query parameter 'path' is required")
+        if len(raw) > 4096:
+            raise ApiError(400, "invalid_path", "path is too long")
+        try:
+            max_bytes = int(request.query_one("max_bytes", "262144") or 262144)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_max_bytes", "max_bytes must be an integer") from exc
+        max_bytes = max(1, min(max_bytes, 8 * 1024 * 1024))
+
+        handle = self.manager.handle(workspace)
+        project = handle.layout.project.resolve()
+        try:
+            target = (project / raw.lstrip("/")).resolve()
+        except OSError as exc:
+            raise ApiError(400, "invalid_path", f"cannot resolve path: {exc}") from exc
+        # The containment check must happen *after* resolve(), otherwise "a/../../etc/passwd" passes.
+        if target != project and project not in target.parents:
+            raise ApiError(
+                403, "path_outside_workspace",
+                "path escapes the workspace project directory",
+            )
+        if not target.exists():
+            raise ApiError(404, "file_not_found", f"no such file: {raw}")
+        if not target.is_file():
+            raise ApiError(400, "not_a_file", "path is a directory")
+
+        size = target.stat().st_size
+        with target.open("rb") as handle_file:
+            chunk = handle_file.read(max_bytes)
+        try:
+            text = chunk.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ApiError(
+                415, "binary_file",
+                "file is not UTF-8 text; use exec with a tool (base64, xxd) to inspect it",
+                size=size,
+            ) from None
+        return Response(200, {
+            "path": raw,
+            "size": size,
+            "read_bytes": len(chunk),
+            "truncated": size > len(chunk),
+            "content": text,
+        })
+
+    def _usage(self, request: Request, params: dict[str, str]) -> Response:
+        """Live resource usage from cgroup v2, plus configured limits.
+
+        Reports the *configured* limit and the *observed* usage side by side, because the two diverging
+        is exactly how the N-15 bug hid: a limit that is set but not applied looks identical to a limit
+        that is set and enforced unless you can see the consumption climbing.
+        """
+        workspace = self.manager.resolve(params["wid"])
+        cgroups = getattr(getattr(self.manager, "runtime", None), "cgroups", None)
+        usage: dict[str, Any] = {
+            "workspace": workspace.id,
+            "limits": {
+                "memory_mb": getattr(workspace, "memory_mb", None),
+                "cpu_quota": getattr(workspace, "cpu_quota", None),
+                "pids_max": getattr(workspace, "pids_max", None),
+            },
+            "observed": None,
+        }
+        if cgroups is not None:
+            try:
+                stats = cgroups.stats(workspace.id)
+            except Exception as exc:  # pragma: no cover - cgroup may be gone
+                usage["error"] = f"{type(exc).__name__}: {exc}"
+            else:
+                usage["observed"] = {
+                    "memory_current_bytes": stats.memory_current,
+                    "memory_peak_bytes": stats.memory_peak,
+                    "memory_max_bytes": stats.memory_max,
+                    "pids_current": stats.pids_current,
+                    "oom_kills": stats.oom_kills,
+                    "cpu_usage_usec": stats.cpu_usage_usec,
+                }
+                # Make the failure mode legible instead of requiring arithmetic.
+                if stats.memory_peak == 0:
+                    usage["warning"] = (
+                        "memory_peak is 0: this workspace has not run anything since the cgroup was "
+                        "created, or its payload is not in the cgroup (see reports/implementation-notes.md N-15)"
+                    )
+        return Response(200, usage)
 
     # -- handlers: browser, logs, profiles ---------------------------------
     def _browser_run(self, request: Request, params: dict[str, str]) -> Response:

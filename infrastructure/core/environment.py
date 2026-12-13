@@ -91,6 +91,21 @@ def run_privileged(argv: list[str], *, timeout: float = 20.0) -> tuple[int, str]
     return _run(["sudo", "-n", "--", *argv], timeout=timeout)
 
 
+def privilege_prefix() -> list[str]:
+    """Return the argv prefix needed to run a command with root privileges.
+
+    Exists so that the *one* place which knows how privilege escalation works is this module. The
+    execution backend needs a prefix (it composes a long ``unshare``/``ip netns`` pipeline and cannot
+    simply call :func:`run_privileged`), and hand-building ``["sudo", "-n", "--"]`` there duplicated
+    the knowledge and bypassed the ``sudo_works()`` precheck. Returns an empty list when already root.
+    """
+    if is_root():
+        return []
+    if not sudo_works():
+        raise UnavailableError("root privileges are required and sudo is not available")
+    return ["sudo", "-n", "--"]
+
+
 def have_privilege() -> bool:
     return is_root() or sudo_works()
 

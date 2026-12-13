@@ -189,8 +189,8 @@ Three bugs found by testing, including a metric that silently counted all events
 |---|---|
 | Code | `infrastructure/api/{server,cli,__init__}.py` |
 | Docs | `docs/api.md` |
-| Tests | `tests/unit/test_api.py` (25), `tests/unit/test_cli.py` (11) |
-| Mark | **V** — 15 endpoints over real HTTP against a real workspace |
+| Tests | `tests/unit/test_api.py` (35), `tests/unit/test_cli.py` (14) |
+| Mark | **V** — 19 routes, exercised over real HTTP against a real workspace |
 
 `POST /exec` takes an argv array; a `command` string is refused with `400 invalid_argv`. A bearer token
 is compared in constant time, and the server refuses to bind a non-loopback address without one. Errors
@@ -213,29 +213,89 @@ are not fetchable through this allowlist. PyPI wheels (`pgserver`, `redislite`) 
 `configs/self.toml` already carries the flags, but enabling them is a decision with a real cost in
 memory (3.85 GiB total) and is **not claimed as done**.
 
+### Component 10 — Repository metadata, CI and recovery tooling
+
+| | |
+|---|---|
+| Code | `scripts/bootstrap.sh`, `scripts/recovery/recover.sh`, `.github/workflows/{validate,security,test}.yml` |
+| Docs | `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `LICENSE`, `.editorconfig`, `.env.example` |
+| Mark | **V** — every workflow check was executed locally before being committed |
+
+The repository is now evaluable by someone who has never seen it: `scripts/bootstrap.sh` answers "can
+this host run SELF, and if not which capability is missing and why" **before** anything installs, with
+exit code 0/1 and a `--json` mode. It is deliberately separate from `install.sh` — what is *possible*
+and what was *done to the machine* are different claims and should not share a script.
+
+`scripts/recovery/recover.sh` diagnoses five categories of crash debris in dependency order (mounts →
+network → cgroups → stale state → runtime dirs) and repairs only after showing what it found. It was
+verified against real debris: it found four leftover `self-ws-*` cgroups from a crashed test run,
+reported "1 category of debris found", removed all four, and re-ran clean.
+
+**Three findings from writing the CI checks**, each a real defect rather than a style point:
+
+1. `infrastructure/execution_runtime/namespace_backend.py` hand-built `["sudo", "-n", "--"]` instead of
+   using the audited chokepoint in `core/environment.py`, bypassing its `sudo_works()` precheck. Fixed
+   by adding `privilege_prefix()` to the canonical module and deleting the duplicate. The security
+   workflow now asserts the invariant structurally ("only one module may spawn sudo") rather than by
+   grepping for the word, which produced two false positives on docstrings and a deny-list.
+2. `recover.sh` counted debris with `PROBLEMS=$((PROBLEMS+1))` **inside a `cmd | while read` loop** — a
+   subshell, so every increment was discarded and the script announced "Nothing to repair" while
+   printing four leftover cgroups. A sh-to-`dash` semantics bug invisible in review.
+3. A `python3 - <<'PY'` heredoc followed by `||` fallbacks made the shell read the *rest of the script*
+   from the heredoc's stdin, so sections 5 and the entire repair path never executed. Replaced with a
+   `mktemp` snippet executed as a file.
+
+All three were caught by *running the script and reading the output*, not by reviewing it.
+
+---
+
 ---
 
 ## 3. Test suite
 
-```
-$ scripts/run-tests.sh                 # unit: no root, no network
-62 passed, 5 skipped in 4.87s
+Measured, not estimated:
 
-$ scripts/run-tests.sh --all           # + privileged integration
-5 passed in 3.91s
+```
+$ .venv/bin/python -m pytest tests -q
+75 passed, 5 skipped in 6.70s
+
+$ SELF_TEST_PRIVILEGED=1 .venv/bin/python -m pytest tests/integration -q
+5 passed in 3.81s
 ```
 
-The 5 skipped-by-default tests are the ones that would have caught § N-15 — they allocate past a cgroup
+| Module | Tests | Proves |
+|---|---|---|
+| `tests/unit/test_api.py` | 35 | routing, auth, error mapping, **file-read path containment incl. symlink escape**, usage reporting |
+| `tests/unit/test_cli.py` | 14 | option hoisting, exit codes, argv splitting at `--` |
+| `tests/unit/test_monitoring.py` | 26 | Prometheus exposition validity, audit window arithmetic, log aggregation |
+| `tests/integration/test_resource_limits.py` | 5 | isolation, memory/pid limits applied, no host secret leakage, timeouts |
+
+The 5 skipped-by-default tests are the ones that would have caught § N-15: they allocate past a cgroup
 limit, assert the payload is in its own cgroup, and assert no host secret leaks. They are skipped by
-default only because they need root; the skip reason says so, so a green default run never implies
+default only because they need root; **the skip reason says so**, so a green default run never implies
 root-level verification that did not happen.
 
 `pytest` could not be installed system-wide (PEP 668 — correctly refused) so a project venv is used,
 which is also the reproducible answer.
 
-Tests are grouped by the behaviour they prove, not by file. Privileged tests (cgroups, netns) are
-marked `privileged` and **skipped by default**, so a green run never implies root-level verification
-that did not happen — the skip reason says so.
+### End-to-end verification against the running server
+
+Unit tests exercise the router in-process. The following were run against the live API on
+`0.0.0.0:8420` with a real workspace, because "the handler returns 200" and "the sandbox enforces the
+limit" are different claims:
+
+| Check | Request | Observed |
+|---|---|---|
+| Limits actually applied | `POST /exec` allocating 80 MB | `memory_peak_bytes: 86,921,216` in `/usage` afterwards |
+| CPU accounted | same | `cpu_usage_usec: 105,104` |
+| Isolation active | same | stderr: `landlock_apply: ABI v2 active` |
+| File read | `GET /files?path=src/app.py` | `{"size":10,"content":"print(42)\n"}` |
+| Traversal refused | `GET /files?path=../../../../etc/passwd` | `403 path_outside_workspace` |
+| Symlink escape refused | `ln -sf /etc/passwd escape.txt`, then read `escape.txt` | `403 path_outside_workspace` |
+| Binary refused | `GET /files?path=blob.bin` | `415 binary_file` with `size` |
+| Usage before exec warns | `GET /usage` on a fresh workspace | `memory_peak_bytes: 0` plus an explicit warning naming § N-15 |
+
+Those seven rows are the difference between "implemented" and "verified".
 
 ---
 
@@ -280,19 +340,29 @@ that did not happen — the skip reason says so.
 
 ## 6. Next steps
 
-Ordered by value, with the reason each is next:
+The previous version of this section listed the unified API, install scripts, pinning and docs as
+"next". All four are done (§2). What genuinely remains, in value order:
 
-1. **Unified API** (`infrastructure/api/server.py` on 8420, `api/cli.py` exposing `self`) — no agent can
-   use any of this without it. Highest value remaining.
-2. **Pin `requirements*.txt`** and add `scripts/install.sh` + `scripts/run-tests.sh` — the task asks
-   for reproducible install; it is currently reproducible by convention, not by script.
-3. **Ops docs** (`docs/operations.md`, `docs/api.md`) and a `docs/troubleshooting.md` from the
-   `implementation-notes.md` failure catalogue.
-4. **Debt cleanup** (`reports/implementation-notes.md`): `cgroups.py::_write` dead branch, unused
-   `NETNS_PREFIX_GW`, unused imports in `manager.py`, private `WorkspaceHandle` attributes,
-   `provision.py`'s inline `__import__("time")`.
-5. **Port the `/tmp` probe harnesses into `tests/integration/`** so verification is repeatable instead
-   of living in scratch files.
+1. **A real microVM backend is impossible here and stays impossible.** No `/dev/kvm`, no container
+   runtime, no apt. The namespace backend is the ceiling of what this host can verify. Any claim of
+   VM-grade isolation would be a lie; `SECURITY.md` states the residual risk as kernel-level escape.
+2. **Browser isolation is the weakest boundary.** Chromium must disable its own sandbox to start as an
+   unprivileged uid inside the namespace sandbox, so a Chromium renderer bug is a full compromise of
+   that workspace. It is still inside the cgroup and netns, so blast radius is bounded, but it is the
+   component with the largest attack surface. Documented; not fixable without user namespaces for
+   Chromium, which the kernel config does not offer.
+3. **TLS interception** means external HTTPS is unverifiable from inside a workspace. Chromium ignores
+   `SSL_CERT_FILE`, and its NSS trust store cannot be provisioned without apt. Currently an explicit,
+   logged opt-in (`browser.trust_intercepted_tls`, default `false`).
+4. **Data services (PostgreSQL, Redis, Qdrant, MinIO) are absent.** Not installed and not emulated.
+   SQLite is the real, tested store. Installing servers that cannot be memory-managed on a 3.8 GiB
+   no-swap host would be worse than not installing them.
+5. **GPU: not present, not claimed.** The scheduler has no GPU allocation path.
+6. **Test coverage gaps that are real and named:** no test starts Chromium end-to-end in CI (the
+   bundle is 256 MB and unreachable in the build sandbox); snapshot restore is exercised manually, not
+   in `pytest`; concurrency > 1 is untested because the host cannot host it honestly.
+7. **`docs/` subdirectories** (`architecture/`, `networking/`, …) do not exist. Three documents cover
+   the material. Creating empty directories to look complete is explicitly out of scope.
 
 ---
 

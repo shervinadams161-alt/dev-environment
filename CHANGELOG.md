@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to this repository. Dates are UTC.
+
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning follows [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- `SECURITY.md` with an explicit threat model: table of threats *defended* (each with the test that
+  proves it) and threats *out of scope* (kernel escape, side channels, compromised control plane).
+- `CONTRIBUTING.md`, `CHANGELOG.md`, `LICENSE` (MIT), `.editorconfig`, `.env.example`.
+- `scripts/bootstrap.sh` — read-only host inspection. Answers "can SELF run here, and if not, which
+  capability is missing and why" **before** anything installs. Separate from `install.sh` on purpose:
+  what is possible and what was done to the machine are different claims.
+- `GET /` landing page: version, uptime, backend, auth state and every registered endpoint, generated
+  from the live router so it cannot drift.
+
+### Fixed
+- **Resource limits were configured but never applied.** A 256 MiB workspace could allocate 400 MB;
+  `memory.peak` stayed at 0. The control plane attached the `unshare` wrapper pid instead of the
+  payload, and `/sys` is not mounted inside the sandbox so the cgroup was unreachable from within.
+  The entry script now writes its own `$$` to `cgroup.procs`, and the runner bind-mounts only that
+  workspace's cgroup leaf. Verified: 400 MB is OOM-killed, `memory.events` shows `oom_kill 4`.
+- `log_event()` could crash the operation it was describing: `manager.create()` logged `name=`, which
+  collides with `LogRecord.name` and raises `KeyError`. Reserved attributes are now namespaced.
+- `Settings.to_dict()` used `vars()` on `slots=True` dataclasses → `TypeError`; `GET /v1/config` was 500.
+- `argparse.REMAINDER` swallowed `exec`'s own flags (`--timeout 2` became part of the command).
+- `--token`/`--url` were rejected after a nested subcommand (`self workspaces list --token T`).
+- `ResourceExhaustedError` mapped to 500 instead of 429.
+- `collect_audit` compared ISO-8601 `'T'` timestamps against SQLite's space-separated `datetime('now')`;
+  since `'T' > ' '`, the "last hour" gauge silently counted events ever.
+- `Metric.render()` popped the `TYPE` line for sample-less families, emitting invalid exposition text.
+- Log aggregation looked for `var/logs/exec/*.log`; the executor writes `var/logs/<ws>/ex-<id>.log`.
+- `configure_logging()` existed with rotation but nothing ever called it.
+- Browser artifact archiving silently no-opped: sandbox paths were copied on the host.
+
+### Security
+- Chromium does not read `SSL_CERT_FILE`/`NODE_EXTRA_CA_CERTS` and its NSS store cannot be provisioned
+  without apt. Relaxing verification is now an explicit, logged, per-run opt-in
+  (`browser.trust_intercepted_tls`, default `false`), not a silent default.
+
+## [0.1.0] - 2026-12-13
+
+### Added
+- Foundation: typed config, structured JSONL logging, redaction, host capability probing.
+- Workspace manager: create/list/start/stop/remove, snapshots, SQLite state, cgroup limits.
+- Execution runtime: mount/pid/net/uts/ipc namespaces, cgroup v2, Landlock, timeouts, bounded output.
+- Controlled internet: per-workspace netns, blackhole routes, allowlisting egress proxy, audit.
+- 13 declarative toolchain profiles under `environments/`.
+- Isolated Chromium automation: npm-provisioned, screenshot/HTML/console capture, artifact archiving.
+- Monitoring: Prometheus exposition (9464), OTel-model spans, log aggregation, capability health checks.
+- Unified API (8420) with bearer auth, structured errors, and the `self` CLI.
+- 68 unit tests + 5 privileged integration tests.

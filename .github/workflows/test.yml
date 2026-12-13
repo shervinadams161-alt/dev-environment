@@ -1,0 +1,144 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit tests (no root, no network)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install test requirements (pinned, in a venv)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Run unit tests
+        # These must pass with no root and no network. If they ever need either, the test belongs in
+        # tests/integration and should say so out loud.
+        run: .venv/bin/python -m pytest tests/unit -q
+
+      - name: Report which privileged tests were skipped and why
+        run: |
+          .venv/bin/python -m pytest tests -q --collect-only 2>/dev/null | tail -3
+          echo "Privileged tests are skipped by default; SELF_TEST_PRIVILEGED=1 enables them."
+
+  integration:
+    name: integration tests (privileged)
+    runs-on: ubuntu-latest
+    # GitHub-hosted runners provide a normal Linux kernel with cgroup v2 and user namespaces, so the
+    # sandbox tests can actually run there. They create real cgroups and netns, hence elevation.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Prepare environment
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+          sudo sysctl -w net.ipv4.ip_nonlocal_bind=1
+          sudo chmod -R a+rX "$PWD"
+
+      - name: Run privileged integration tests
+        env:
+          SELF_TEST_PRIVILEGED: "1"
+        run: |
+          # Fail if the privileged tests are skipped: on a runner where they *can* run, a skip would
+          # mean the suite silently proved nothing about isolation.
+          .venv/bin/python -m pytest tests/integration -q -p no:cacheprovider -rs \
+            | tee /tmp/integration.log
+          if grep -q "skipped" /tmp/integration.log && ! grep -q "passed" /tmp/integration.log; then
+            echo "::error::all integration tests were skipped, so nothing was verified"
+            exit 1
+          fi
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-results-${{ github.run_id }}
+          path: /tmp/integration.log
+          retention-days: 14
+
+  behaviours:
+    name: documented behaviours hold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Config loads and validates
+        run: |
+          .venv/bin/python - <<'PY'
+          import sys; sys.path.insert(0, ".")
+          from infrastructure.core.config import get_settings
+          s = get_settings(reload=True)
+          assert s.limits.memory_mb >= 128
+          assert s.network.proxy_port > 0
+          d = s.to_dict()
+          assert "secret" not in str(d).lower() or d["api"]["token"] in (None, "[set]")
+          print("config ok:", s.environment_profile, s.api.bind)
+          PY
+
+      - name: Refuses a public bind without a token
+        run: |
+          .venv/bin/python - <<'PY'
+          import sys; sys.path.insert(0, ".")
+          from infrastructure.core.config import get_settings
+          from infrastructure.core.errors import ConfigError
+          s = get_settings(reload=True)
+          try:
+              s.with_overrides(api=type(s.api)(bind="0.0.0.0", port=8420, token=None))
+          except ConfigError:
+              print("correctly refused an unauthenticated public bind")
+          else:
+              raise SystemExit("FAILED: an unauthenticated public bind was accepted")
+          PY
+
+      - name: Every profile parses and declares a verify command
+        run: |
+          .venv/bin/python - <<'PY'
+          import pathlib, sys, tomllib
+          sys.path.insert(0, ".")
+          count = 0
+          for manifest in sorted(pathlib.Path("environments").glob("*/profile.toml")):
+              data = tomllib.loads(manifest.read_text())
+              assert "profile" in data, f"{manifest}: missing [profile]"
+              assert data["profile"].get("name"), f"{manifest}: missing name"
+              toolchains = data.get("toolchains", {})
+              assert toolchains, f"{manifest}: declares no toolchains"
+              for name, spec in toolchains.items():
+                  assert spec.get("verify"), f"{manifest}: {name} has no verify command"
+              count += 1
+          print(f"{count} profiles parse and every toolchain has a verify command")
+          PY
+
+      - name: Unmapped error classes fail the suite
+        run: .venv/bin/python -m pytest tests/unit/test_api.py -q -k classify
+
+      - name: Audit metric window is honest
+        run: .venv/bin/python -m pytest tests/unit/test_monitoring.py -q -k audit

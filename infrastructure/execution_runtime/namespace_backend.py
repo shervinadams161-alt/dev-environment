@@ -463,7 +463,11 @@ class NamespaceBackend:
             "unshare", "--mount", "--pid", "--fork", "--uts", "--ipc",
             "--propagation", "private", "--",
         ]
-        prefix: list[str] = ["sudo", "-n", "--"]
+        # Privilege escalation lives in exactly one place (core.environment); building the prefix by
+        # hand here would duplicate that knowledge and skip its sudo availability precheck.
+        from ..core.environment import privilege_prefix
+
+        prefix: list[str] = privilege_prefix()
         if netns:
             # `ip netns exec NAME --` makes ip treat "--" as the program to run; no separator here.
             prefix += ["ip", "netns", "exec", netns]

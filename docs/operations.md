@@ -5,6 +5,37 @@ happens without them.
 
 ---
 
+## 0. Before anything: can this host run SELF?
+
+```sh
+scripts/bootstrap.sh          # human-readable
+scripts/bootstrap.sh --json   # machine-readable
+```
+
+This is **read-only** and installs nothing. It answers whose problem a failure is: the host's or the
+code's. Exit code 0 means every required capability is present.
+
+It checks, in this order:
+
+| Check | Why it can fail | Consequence if absent |
+|---|---|---|
+| cgroup v2 unified | `/sys/fs/cgroup/cgroup.controllers` missing | **no resource limits at all** |
+| mount/pid/net/uts/ipc namespaces | `unshare` blocked, or a nesting limit | workspaces share the host view |
+| `unshare`, `ip` binaries | minimal images | sandbox cannot be constructed |
+| Landlock in the LSM list | kernel < 5.13 or LSM disabled | filesystem rules skipped (namespaces still apply) |
+| passwordless `sudo -n` | interactive sudo | workspace creation fails; nothing degrades silently |
+| python ≥ 3.11 | older distro | `tomllib` missing, config will not parse |
+
+It also reports, as **information rather than requirements**, which container/microVM runtimes exist
+(`docker`, `podman`, `runsc`, `firecracker`, `/dev/kvm`). On the reference host all five are absent,
+which is precisely why namespace isolation is the implemented backend — see `README.md`
+"Interpreting that in the current environment".
+
+**No swap is a warning, not a failure** — but it changes behaviour: a runaway workspace is OOM-killed
+rather than paged, which is why `limits.max_concurrent` defaults to 1.
+
+---
+
 ## 1. Start, stop, verify
 
 ```sh
@@ -219,25 +250,66 @@ is the seam where a real exporter plugs in.
 
 ## 8. Failure recovery
 
-**The host rebooted / lost power.**
+`scripts/recovery/recover.sh` is the entry point. It **diagnoses five categories of debris in order**,
+shows you what it found, and only then repairs (unless `--dry-run`).
+
 ```sh
-scripts/cleanup-mounts.sh          # release mounts a dead sandbox left behind
-for i in $(sudo ip -o link show | grep -o 'selfgw[a-z0-9]*'); do sudo ip link del $i; done
-.venv/bin/self doctor              # confirm every subsystem before creating workspaces
+scripts/recovery/recover.sh --dry-run   # diagnose, change nothing
+scripts/recovery/recover.sh             # diagnose, confirm, repair
+scripts/recovery/recover.sh --yes       # unattended
 ```
-Workspace records survive in SQLite; `start` recreates the cgroup and netns.
+
+Verified on this host: it found four leftover `self-ws-*` cgroups from a crashed test run, reported
+"1 category of debris found", removed all four on repair, and re-ran clean.
+
+### Why five categories and this order
+
+1. **Mounts under `var/workspaces/*/root`.** A dead sandbox leaves bind mounts behind, which hold the
+   tree busy and make every later step fail with `EBUSY`. Unmounted first, deepest path first.
+2. **Network namespaces and veth pairs.** Deleted *after* mounts but *before* cgroups. The dangerous
+   case: a stale `selfgw*` still holding the gateway address answers ARP for it, so every workspace's
+   traffic goes to a dead link and times out — while `ip addr` looks perfectly correct. This is the
+   single most confusing failure mode in the project (§4.1).
+3. **Empty workspace cgroups.** A cgroup with live processes is left alone and reported.
+4. **State vs reality.** A workspace recorded as `ready` whose rootfs no longer exists on disk. The
+   script reports it; it does not delete the record, because only you know whether the project tree
+   mattered.
+5. **Runtime directories.** Missing ones are recreated.
+
+The script **never touches `var/workspaces/*/project`** — that is your code, not debris.
+
+### After a reboot
+
+```sh
+scripts/recovery/recover.sh
+scripts/bootstrap.sh          # confirm the host still offers the required capabilities
+.venv/bin/self doctor         # confirm every subsystem before creating workspaces
+```
+
+Workspace rows survive in SQLite; `start` recreates the cgroup and netns on demand.
+
+### Common errors
 
 **`ConflictError: a workspace with that name already exists`** — the name is taken, including by a
-`removed` record. Use a new name or `self workspaces rm` the old one.
+`removed` record (names stay reserved so audit history remains resolvable). Use a new name, or
+`self workspaces rm` the old one first.
 
-**`ResourceExhaustedError: maximum of N active workspace(s)`** — a stale workspace is holding a slot.
-`self workspaces list` shows it; remove it, or raise `limits.max_concurrent` if the host can take it.
+**`ResourceExhaustedError: maximum of N active workspace(s)`** (HTTP 429) — a stale workspace holds a
+slot. `self workspaces list` shows it. Remove it, or raise `limits.max_concurrent` **only** if the host
+has the memory: the reference host has 3.8 GiB and no swap, so 1 is the honest default and 2 is the
+practical ceiling.
 
-**Everything times out through the gateway** — see §4.1. Check for a stale `selfgw*` interface before
-touching the allowlist.
+**Everything times out through the gateway** — §4.1. Look for a stale `selfgw*` interface *before*
+touching the allowlist. Two interfaces holding the same gateway address silently break egress for
+everything.
 
-**Disk full** — `var/images/browser` is ~256 MB, snapshots accumulate. `self workspaces list` and
-`sqlite3 var/state/self.db 'select count(*) from snapshots'` to see what is using space.
+**`memory_peak` is 0 in `/v1/workspaces/{id}/usage`** — either the workspace has not executed since its
+cgroup was created, or its payload escaped the cgroup. See `reports/implementation-notes.md` N-15;
+this exact symptom was a real bug where limits were configured and never applied.
+
+**Disk full** — `var/images/browser` is ~256 MB and snapshots accumulate. Check with
+`self workspaces list`, `sqlite3 var/state/self.db 'select count(*) from snapshots'`, and
+`du -sh var/*`.
 
 ---
 

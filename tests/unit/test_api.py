@@ -302,6 +302,101 @@ def test_timeout_is_reported_in_the_body(api: SelfApiServer) -> None:
 
 
 # ---------------------------------------------------------------------------
+# file read and usage
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def workspace_with_files(api: SelfApiServer, tmp_path) -> SelfApiServer:
+    """Point the stub manager's handle() at a real temp project tree."""
+    from infrastructure.execution_runtime.namespace_backend import Layout
+    from infrastructure.workspace_manager.manager import WorkspaceHandle
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "hello.txt").write_text("hello world\n", encoding="utf-8")
+    (project / "blob.bin").write_bytes(b"\x00\x01\x02\xff\xfe")
+
+    layout = Layout(
+        base=tmp_path, root=tmp_path / "root", project=project,
+        state=tmp_path / "state", logs=tmp_path / "logs", image=tmp_path / "image",
+    )
+
+    class StubPreparer:
+        def claim_project(self, *_a): return None
+        def finalise(self): return None
+
+    api.stub.handle = lambda _w: WorkspaceHandle(
+        workspace=StubWorkspace(), layout=layout, preparer=StubPreparer(),
+        profile_name="base", profile_env={}, net_plan=None,
+    )
+    return api
+
+
+def test_read_file_returns_content(workspace_with_files: SelfApiServer) -> None:
+    status, body = request(workspace_with_files, "GET",
+                           "/v1/workspaces/ws-test1/files?path=hello.txt")
+    assert status == 200
+    assert body["content"] == "hello world\n"
+    assert body["truncated"] is False
+
+
+def test_read_file_rejects_traversal_out_of_the_workspace(workspace_with_files: SelfApiServer) -> None:
+    """The agent can create symlinks and '..' paths; the containment check must hold after resolve()."""
+    for attempt in ("../outside.txt", "../../../../etc/passwd", "a/../../../../etc/passwd"):
+        status, body = request(
+            workspace_with_files, "GET",
+            f"/v1/workspaces/ws-test1/files?path={attempt}",
+        )
+        assert status in (403, 404), (attempt, status, body)
+        assert "content" not in body
+
+
+def test_read_file_rejects_symlink_escape(workspace_with_files: SelfApiServer, tmp_path) -> None:
+    project = workspace_with_files.stub.handle(None).layout.project
+    secret = tmp_path / "secret.txt"
+    secret.write_text("do not read me", encoding="utf-8")
+    (project / "link.txt").symlink_to(secret)
+
+    status, body = request(workspace_with_files, "GET",
+                           "/v1/workspaces/ws-test1/files?path=link.txt")
+    assert status == 403
+    assert "do not read me" not in json.dumps(body)
+
+
+def test_read_file_refuses_binary(workspace_with_files: SelfApiServer) -> None:
+    status, body = request(workspace_with_files, "GET",
+                           "/v1/workspaces/ws-test1/files?path=blob.bin")
+    assert status == 415
+    assert body["error"]["code"] == "binary_file"
+
+
+def test_read_file_requires_a_path(workspace_with_files: SelfApiServer) -> None:
+    status, body = request(workspace_with_files, "GET", "/v1/workspaces/ws-test1/files")
+    assert status == 400
+    assert body["error"]["code"] == "invalid_path"
+
+
+def test_read_file_truncates_at_max_bytes(workspace_with_files: SelfApiServer) -> None:
+    status, body = request(
+        workspace_with_files, "GET",
+        "/v1/workspaces/ws-test1/files?path=hello.txt&max_bytes=5",
+    )
+    assert status == 200
+    assert body["content"] == "hello"
+    assert body["truncated"] is True
+
+
+def test_usage_reports_limits_and_observed_side_by_side(api: SelfApiServer) -> None:
+    """A limit that is set but not applied is indistinguishable from one that is, unless you see both."""
+    api.manager = api.manager  # manager attribute is used by _usage via resolve
+    status, body = request(api, "GET", "/v1/workspaces/ws-test1/usage")
+    assert status == 200
+    assert body["limits"]["memory_mb"] == 512
+    assert "observed" in body
+
+
+# ---------------------------------------------------------------------------
 # error mapping
 # ---------------------------------------------------------------------------
 

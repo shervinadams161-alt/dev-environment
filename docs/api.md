@@ -149,6 +149,56 @@ auditable choice in the request instead of an accident in the server.
 `{"note": "before refactor"}` → `201 {"snapshot": {"id": "sn-…", "size": 623}}`.
 Snapshots are retained per `storage.snapshots_per_workspace`.
 
+### `GET /v1/workspaces/{id}/files?path=…&max_bytes=262144`
+
+Read a UTF-8 file from the workspace project tree.
+
+```json
+{"path": "src/app.py", "size": 1204, "read_bytes": 1204, "truncated": false, "content": "…"}
+```
+
+| Condition | Response |
+|---|---|
+| path escapes the project directory | `403 path_outside_workspace` |
+| not UTF-8 text | `415 binary_file` (with `size`, so you know what you are dealing with) |
+| directory | `400 not_a_file` |
+| missing | `404 file_not_found` |
+| `path` absent | `400 invalid_path` |
+
+**Path containment is the security-relevant part, and it is checked after `resolve()`.** The agent can
+create symlinks and `..` segments inside its own workspace; resolving first collapses those, and only
+then is the result required to sit under the project root. A check performed *before* resolving accepts
+`a/../../etc/passwd`. Both cases are covered by tests, including a symlink pointing outside.
+
+`max_bytes` is clamped to 8 MiB so a single call cannot pull a gigabyte into memory. `truncated` tells
+you the read was partial rather than silently returning a prefix.
+
+### `GET /v1/workspaces/{id}/usage`
+
+Configured limits and observed cgroup consumption, side by side.
+
+```json
+{
+  "workspace": "ws-…",
+  "limits": {"memory_mb": 512, "cpu_quota": 1.0, "pids_max": 256},
+  "observed": {
+    "memory_current_bytes": 4194304,
+    "memory_peak_bytes": 67108864,
+    "memory_max_bytes": 536870912,
+    "pids_current": 3,
+    "oom_kills": 0,
+    "cpu_usage_usec": 1204000
+  }
+}
+```
+
+Both halves are returned on purpose. A limit that is configured but **not applied** produces exactly the
+same `/v1/config` output as one that is applied — the difference is only visible in `observed`. That was
+real bug N-15 in this repository, and this endpoint exists so the symptom is one request away.
+
+If `memory_peak_bytes` is `0`, the response carries a `warning` explaining the two possible causes
+(nothing has run yet, or the payload is not in its cgroup).
+
 ### `POST /v1/workspaces/{id}/toolchain`
 
 `{"toolchain": "python"}` → installs the profile's toolchain into the workspace.
