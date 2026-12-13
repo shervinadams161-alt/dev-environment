@@ -1,0 +1,23 @@
+# SELF environment profile: rust
+# DECLARED ONLY: static.rust-lang.org is unreachable, so rustup cannot bootstrap.
+
+[profile]
+name = "rust"
+description = "Rust toolchain via rustup (requires static.rust-lang.org — blocked here)"
+base = "base"
+egress_profile = "base"
+
+[toolchains.rustup]
+source = "github-release"
+binary = "rustup"
+verify = "rustup --version"
+required_endpoints = ["static.rust-lang.org"]
+note = "static.rust-lang.org is not reachable from this sandbox (reports/network-audit.md AP-4)"
+
+[toolchains.cargo-registry]
+source = "github-release"
+binary = "cargo"
+verify = "cargo --version"
+required_endpoints = ["crates.io"]
+note = "crates.io is not reachable from this sandbox"
+optional = true

@@ -98,6 +98,24 @@ class SandboxPreparer:
             path.mkdir(parents=True, exist_ok=True)
         self._write_etc()
         self._write_entry_script()
+
+    def claim_project(self, owner_uid: int, owner_gid: int) -> None:
+        """Return the project tree to the control plane before seeding.
+
+        A workspace that is being re-prepared may already have its project tree owned by the sandbox
+        uid; the control plane needs it back to write seed files.
+        """
+        from ..core.environment import run_privileged
+
+        project = self.layout.project
+        if not project.exists():
+            return
+        run_privileged(
+            ["chown", "-R", f"{owner_uid}:{owner_gid}", str(project)], timeout=30
+        )
+
+    def finalise(self) -> None:
+        """Apply ownership after any content has been seeded into the writable trees."""
         self._fix_ownership()
 
     def _fix_ownership(self) -> None:
@@ -155,6 +173,7 @@ class SandboxPreparer:
                 pass
 
     def _write_entry_script(self) -> None:
+        """Always rewrite: the script is generated code, never user state."""
         script = self.layout.state / ENTRY_SCRIPT_NAME
         script.write_text(ENTRY_TEMPLATE, encoding="utf-8")
         os.chmod(script, 0o755)
@@ -226,7 +245,7 @@ ENTRY_TEMPLATE = r"""#!/bin/sh
 #   1  payload uid            2  payload gid           3  sandbox root
 #   4  project host path      5  overlay upper dir     6  overlay work dir
 #   7  tmpfs MB               8  landlock (0|1)        9  landlock helper (path inside chroot)
-#   10 payload env file       11... command to execute
+#   10 payload env file       11 payload cwd            12... command to execute
 #
 # Values are positional because `sudo` resets the environment.  The payload environment is sourced
 # inside the chroot after `env -i`, so the payload sees exactly what the control plane intended.
@@ -242,7 +261,8 @@ TMPFS_MB="${7:-64}"
 APPLY_LANDLOCK="${8:-1}"
 LANDLOCK_HELPER="${9:-/opt/self/landlock_apply.py}"
 ENV_SRC="${10:?missing payload env file}"
-shift 10
+PAYLOAD_CWD="${11:-/workspace}"
+shift 11
 
 fail() { echo "self-sandbox: $*" >&2; exit 96; }
 
@@ -284,18 +304,24 @@ mount --bind "$PROJECT" "$R/workspace" || fail "cannot bind project into the san
 
 # 7. Deliver the payload environment inside the (already mounted) /run tmpfs.
 cp "$ENV_SRC" "$R/run/self-env" || fail "cannot stage payload environment"
+# Readable by the payload uid (not world-readable): the file holds the workspace's environment.
+chown "$RUN_UID:$RUN_GID" "$R/run/self-env" 2>/dev/null || true
 chmod 600 "$R/run/self-env"
 
 # 8. Enter the sandbox: empty environment, optional Landlock, then drop privileges and exec.
 if [ "$APPLY_LANDLOCK" = "1" ] && [ -f "$R$LANDLOCK_HELPER" ]; then
     exec chroot "$R" /usr/bin/env -i /usr/bin/python3 "$LANDLOCK_HELPER" \
-        --uid "$RUN_UID" --gid "$RUN_GID" -- "$@"
+        --uid "$RUN_UID" --gid "$RUN_GID" --cwd "$PAYLOAD_CWD" -- "$@"
 fi
 
+# `env -i` clears the environment; the payload environment is then sourced from /run/self-env by a
+# small wrapper that execs the payload.  `set -a` exports every assignment from the env file.
 exec chroot "$R" /bin/sh -c '
+set -eu
 set -a
 . /run/self-env
 set +a
+cd "${SELF_CWD:-/workspace}" 2>/dev/null || cd /
 exec setpriv --no-new-privs --reuid="$SELF_UID" --regid="$SELF_GID" --clear-groups -- "$@"
 ' self-sandbox "$@"
 """
@@ -353,12 +379,14 @@ class NamespaceBackend:
         """
         layout: Layout = workspace.layout
         entry = layout.state / ENTRY_SCRIPT_NAME
-        if not entry.exists():
-            SandboxPreparer(
-                layout,
-                runtime_uid=getattr(workspace, "runtime_uid", 1000),
-                runtime_gid=getattr(workspace, "runtime_gid", 1000),
-            ).prepare()
+        # Refresh generated artefacts on every execution so a code change never needs a rebuild of
+        # the workspace (they are derived files, not user state).
+        preparer = getattr(workspace, "preparer", None) or SandboxPreparer(
+            layout,
+            runtime_uid=getattr(workspace, "runtime_uid", 1000),
+            runtime_gid=getattr(workspace, "runtime_gid", 1000),
+        )
+        preparer._write_entry_script()
         env_file = payload_env_file or (layout.state / PAYLOAD_ENV_NAME)
 
         # Namespace creation is the whole point: without it the payload would run in the host's
@@ -369,7 +397,8 @@ class NamespaceBackend:
         ]
         prefix: list[str] = ["sudo", "-n", "--"]
         if netns:
-            prefix += ["ip", "netns", "exec", netns, "--"]
+            # `ip netns exec NAME --` makes ip treat "--" as the program to run; no separator here.
+            prefix += ["ip", "netns", "exec", netns]
         prefix += unshare
         argv = prefix + [
             str(entry),
@@ -383,6 +412,7 @@ class NamespaceBackend:
             "1" if getattr(workspace, "landlock", True) else "0",
             "/opt/self/landlock_apply.py",
             str(env_file),
+            spec.cwd or "/workspace",
         ]
         for arg in spec.argv:
             if not isinstance(arg, str):
@@ -394,7 +424,28 @@ class NamespaceBackend:
     def execute(self, workspace: Any, spec: ExecSpec, *, netns: str | None = None) -> ExecResult:
         from .runner import run_sandboxed  # local import avoids a cycle
 
-        return run_sandboxed(self, workspace, spec, netns=netns)
+        # The proxy URL is resolved from the workspace's network plan so every execution that has
+        # egress also has the *only* route to it pre-configured.
+        proxy_url = getattr(workspace, "proxy_url", None)
+        git_credentials = None
+        if getattr(workspace, "allow_git_credentials", False):
+            import os
+
+            git_credentials = {
+                name: os.environ[name]
+                for name in ("GITHUB_TOKEN", "GH_TOKEN")
+                if os.environ.get(name)
+            }
+            if git_credentials:
+                log.warning(
+                    "injecting git credentials into workspace (explicitly allowed)",
+                    extra={"event": "security.git_credentials_injected",
+                           "workspace": getattr(workspace, "id", None)},
+                )
+        return run_sandboxed(
+            self, workspace, spec, netns=netns,
+            proxy_url=proxy_url, git_credentials=git_credentials,
+        )
 
     def teardown(self, workspace: Any) -> None:
         try:

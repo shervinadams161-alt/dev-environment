@@ -126,8 +126,13 @@ def run_sandboxed(
     preparer = getattr(workspace, "preparer", None)
     if preparer is not None and hasattr(preparer, "write_payload_env"):
         payload_env_file = preparer.write_payload_env(
-            {**child_env, "SELF_UID": str(getattr(workspace, "runtime_uid", 1000)),
-             "SELF_GID": str(getattr(workspace, "runtime_gid", 1000))}
+            {
+                **child_env,
+                "SELF_UID": str(getattr(workspace, "runtime_uid", 1000)),
+                "SELF_GID": str(getattr(workspace, "runtime_gid", 1000)),
+                # The entry script changes into this directory before exec.
+                "SELF_CWD": spec.cwd or "/workspace",
+            }
         )
     elif hasattr(backend, "build_entry_script"):
         # Backends without an on-disk env file (local) are handled in their own execute().

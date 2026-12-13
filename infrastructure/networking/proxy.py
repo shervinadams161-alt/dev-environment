@@ -105,28 +105,99 @@ class EgressGateway:
         self._stop = threading.Event()
 
     # -- lifecycle ----------------------------------------------------------
-    def start(self, *, background: bool = True) -> "EgressGateway":
-        self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._server.bind((self.bind, self.port))
-        self._server.listen(128)
-        self._server.settimeout(1.0)
+    def start(self, *, background: bool = True, bind: str | None = None,
+              extra_binds: list[str] | None = None) -> "EgressGateway":
+        """Start listening.
+
+        A single socket can serve both the wildcard address *and* each workspace's non-local gateway
+        address only if it binds the wildcard; but the workspace namespace has a blackhole route for
+        every private range except its own gateway, so traffic destined to ``10.77.x.y`` must be
+        accepted **on its own address**.  ``SO_REUSEPORT`` + one socket per address lets the same
+        handler serve all of them without a per-workspace server object.
+        """
+        if bind:
+            self.bind = bind
+        addresses = [self.bind]
+        for extra in extra_binds or []:
+            if extra not in addresses:
+                addresses.append(extra)
+        self._servers: list[socket.socket] = []
+        self._bound_addresses: set[str] = set()
+        for address in addresses:
+            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            except OSError:  # pragma: no cover - older kernels
+                pass
+            try:
+                server.bind((address, self.port))
+            except OSError as exc:
+                log.error(
+                    "cannot bind egress listener",
+                    extra={"event": "network.gateway_bind_failed", "address": address,
+                           "error": str(exc)},
+                )
+                server.close()
+                continue
+            server.listen(128)
+            server.settimeout(1.0)
+            self._servers.append(server)
+            self._bound_addresses.add(address)
+        if not self._servers:
+            raise OSError(f"could not bind any egress listener on port {self.port}")
+        self._server = self._servers[0]
         log.info(
             "egress gateway listening",
-            extra={"event": "network.gateway_started", "bind": self.bind, "port": self.port},
+            extra={"event": "network.gateway_started", "addresses": addresses,
+                   "port": self.port},
         )
         if background:
-            self._thread = threading.Thread(target=self.serve_forever, name="self-egress", daemon=True)
-            self._thread.start()
+            for server in self._servers:
+                threading.Thread(
+                    target=self._accept_loop, args=(server,), name="self-egress", daemon=True
+                ).start()
+            self._thread = None
         else:
-            self.serve_forever()
+            self._accept_loop(self._servers[0])
         return self
 
-    def serve_forever(self) -> None:
-        assert self._server is not None
+    def add_bind(self, address: str) -> bool:
+        """Open an additional listener on a workspace's gateway address at runtime."""
+        if address in getattr(self, "_bound_addresses", set()):
+            return True
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        except OSError:  # pragma: no cover
+            pass
+        try:
+            server.bind((address, self.port))
+        except OSError as exc:
+            log.error(
+                "cannot bind workspace egress listener",
+                extra={"event": "network.gateway_bind_failed", "address": address,
+                       "error": str(exc)},
+            )
+            server.close()
+            return False
+        server.listen(128)
+        server.settimeout(1.0)
+        if not hasattr(self, "_servers"):
+            self._servers = []
+        if not hasattr(self, "_bound_addresses"):
+            self._bound_addresses = set()
+        self._servers.append(server)
+        self._bound_addresses.add(address)
+        threading.Thread(target=self._accept_loop, args=(server,), name="self-egress",
+                         daemon=True).start()
+        return True
+
+    def _accept_loop(self, server: socket.socket) -> None:
         while not self._stop.is_set():
             try:
-                client, addr = self._server.accept()
+                client, addr = server.accept()
             except socket.timeout:
                 continue
             except OSError as exc:  # pragma: no cover - listener closed
@@ -142,8 +213,18 @@ class EgressGateway:
                 target=self._handle_client, args=(client, addr), daemon=True
             ).start()
 
+    def serve_forever(self) -> None:
+        """Serve on the primary listener in the calling thread (blocking)."""
+        assert self._server is not None
+        self._accept_loop(self._server)
+
     def stop(self) -> None:
         self._stop.set()
+        for server in getattr(self, "_servers", []):
+            try:
+                server.close()
+            except OSError:
+                pass
         if self._server is not None:
             try:
                 self._server.close()

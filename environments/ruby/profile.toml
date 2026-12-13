@@ -1,0 +1,12 @@
+[profile]
+name = "ruby"
+description = "Ruby runtime (requires rubygems/apt — blocked here)"
+base = "base"
+egress_profile = "base"
+
+[toolchains.ruby]
+source = "apt"
+binary = "ruby"
+verify = "ruby --version"
+required_endpoints = ["deb.debian.org"]
+note = "Ruby is not installed; apt mirror unreachable"

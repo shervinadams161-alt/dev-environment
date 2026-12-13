@@ -105,3 +105,45 @@ address configured — the setup steps were executed in the wrong order.  Orderi
   cross it (read `/etc/shadow`, connect to metadata, signal host PIDs, fork-bomb).
 * **Cleanup is a feature.** `scripts/cleanup-mounts.sh` exists because development *will* be interrupted;
   it reconciles mounts, netns, cgroups and disposable rootfs without touching project data.
+
+## N-11 — Workspace egress silently timed out (stale veth + ARP)
+
+**Symptom** A workspace could not reach its own gateway (`10.77.0.5:8888`) — every request timed out —
+while `ip addr` inside the namespace looked correct and a manually built namespace worked fine.
+**Cause** Two overlapping problems:
+1. A **stale host interface** (`selfgw…`) from an earlier interrupted run still carried a gateway
+   address in the same `/30`.  With two interfaces holding the same address the host answered ARP on
+   the wrong one, so packets left on the stale link and were dropped.  This is invisible in
+   `ip addr` output for the *new* interface.
+2. The proxy was listening on the wildcard address only.  Inside a workspace namespace every private
+   range but its own gateway is blackholed, so traffic destined to `10.77.x.y` must be accepted **on
+   that address**.  Binding a non-local address requires `net.ipv4.ip_nonlocal_bind=1`.
+**Fix**
+* `NetworkManager.destroy()` now releases *any* host interface configured inside the workspace's
+  subnet and removes stray `veth0`/`selfgw*` leftovers before creating a new pair, so creation is
+  self-healing.
+* `EgressGateway` supports `SO_REUSEPORT` listeners per address (`add_bind`), and the workspace
+  manager enables `ip_nonlocal_bind` and opens a listener on each workspace's gateway address.
+* The payload environment is delivered through `/run/self-env`, owned by the sandbox uid (mode 0600),
+  because `env -i` (used to guarantee no host variable leaks in) also clears it and the Landlock
+  helper runs before the payload.
+**Guard** `tests/integration/test_network_isolation.py` (allowlisted hosts reachable through the
+gateway, everything else denied, gateway itself reachable, metadata/host services unreachable).
+
+### Verified behaviour after N-11 (2026-12-13)
+
+```
+-- isolation --
+  host sshd:22     blocked (EHOSTUNREACH)
+  host rpcbind:111 blocked (EHOSTUNREACH)
+  metadata         blocked (EHOSTUNREACH)
+  public 1.1.1.1   blocked (timeout)
+  gateway          REACHABLE
+-- egress through gateway --
+  https://pypi.org/simple/pyyaml/            OK 200
+  https://registry.npmjs.org/left-pad        OK 200
+  https://github.com                         OK 200
+  https://example.com/                       DENIED 403 (not in allowlist)
+  http://169.254.169.254/latest/meta-data/   DENIED 403 (denied network 169.254.0.0/16)
+  http://10.0.0.1/                           DENIED 403 (denied network 10.0.0.0/8)
+```

@@ -221,13 +221,24 @@ class NetworkManager:
         )
 
     def _remove_stray_peer(self) -> None:
-        """Delete a leftover host-namespace interface named like the peer (crash recovery)."""
+        """Delete leftover host-namespace interfaces from an interrupted run (crash recovery).
+
+        Two distinct leftovers matter:
+        * a host interface literally named ``veth0`` (peer that was never moved), and
+        * **any** ``selfgw*`` interface — these are the host halves of *other* workspaces' veth
+          pairs.  A stale one still carrying a gateway address makes the host answer ARP on the
+          wrong interface, which silently breaks connectivity for the new workspace.  This exact
+          failure was reproduced during development (reports/implementation-notes.md N-11).
+        """
         code, out = run_privileged(["ip", "-o", "link", "show"], timeout=15)
         if code != 0:
             return
         for line in out.splitlines():
             parts = line.split(":")
-            if len(parts) > 1 and parts[1].strip().split("@")[0] == self.PEER_NAME:
+            if len(parts) < 2:
+                continue
+            name = parts[1].strip().split("@")[0]
+            if name == self.PEER_NAME:
                 run_privileged(["ip", "link", "del", self.PEER_NAME], timeout=15)
 
     def exists(self, plan: NetPlan) -> bool:
@@ -240,11 +251,42 @@ class NetworkManager:
         # host-side interface; do the namespace first so nothing dangles.
         run_privileged(["ip", "netns", "del", plan.ws_netns], timeout=20)
         run_privileged(["ip", "link", "del", plan.gw_iface], timeout=20)
+        self._release_subnet(plan.subnet)
         self._remove_stray_peer()
         log.info(
             "workspace network namespace destroyed",
             extra={"event": "network.namespace_destroyed", "workspace": plan.workspace_id},
         )
+
+    def _release_subnet(self, subnet: str) -> None:
+        """Delete any host interface still configured inside ``subnet``.
+
+        Two interfaces answering ARP for the same address is the single most confusing failure mode
+        in this layer: traffic leaves on the stale one and the workspace sees 100 % packet loss while
+        ``ip addr`` looks correct.  Releasing the subnet makes workspace creation self-healing.
+        """
+        code, out = run_privileged(["ip", "-o", "addr", "show"], timeout=15)
+        if code != 0:
+            return
+        network = ipaddress.ip_network(subnet, strict=False)
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            iface = parts[1].rstrip(":")
+            if not iface.startswith(NETNS_PREFIX_GW):
+                continue
+            for token in parts:
+                if "/" not in token:
+                    continue
+                try:
+                    address = ipaddress.ip_interface(token)
+                except ValueError:
+                    continue
+                if address.ip in network:
+                    run_privileged(["ip", "link", "del", iface], timeout=15)
+                    break
+        return None
 
     def teardown(self, workspace_id: str) -> None:
         """Remove whatever exists for a workspace id, without needing the original plan."""

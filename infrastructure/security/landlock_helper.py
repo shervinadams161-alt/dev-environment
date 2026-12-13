@@ -187,7 +187,7 @@ def apply_landlock(writable: tuple[str, ...] = WRITABLE_PATHS) -> int:
 
 
 def main(argv: list[str]) -> int:
-    uid, gid, require = 1000, 1000, False
+    uid, gid, require, cwd = 1000, 1000, False, None
     command: list[str] = []
     i = 1
     while i < len(argv):
@@ -200,6 +200,9 @@ def main(argv: list[str]) -> int:
             gid = int(argv[i])
         elif arg == "--require":
             require = True
+        elif arg == "--cwd":
+            i += 1
+            cwd = argv[i]
         elif arg == "--":
             command = argv[i + 1:]
             break
@@ -230,6 +233,34 @@ def main(argv: list[str]) -> int:
         except OSError as exc:  # pragma: no cover
             print(f"landlock_apply: cannot drop privileges: {exc}", file=sys.stderr)
             return 14
+
+    # Load the payload environment (the helper is exec'd under `env -i`, so the environment is
+    # completely empty at this point; /run/self-env is the only source).
+    envfile = "/run/self-env"
+    if os.path.exists(envfile):
+        try:
+            with open(envfile, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line.startswith("export "):
+                        continue
+                    key, _, raw = line[len("export "):].partition("=")
+                    if not key:
+                        continue
+                    # Values were written with shlex.quote(); undo the single-quote wrapping.
+                    value = raw
+                    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+                        value = value[1:-1].replace("'\\''", "'")
+                    os.environ.setdefault(key, value)
+        except OSError as exc:  # pragma: no cover
+            print(f"landlock_apply: cannot read {envfile}: {exc}", file=sys.stderr)
+
+    if cwd:
+        try:
+            os.chdir(cwd)
+        except OSError as exc:
+            print(f"landlock_apply: cannot enter {cwd}: {exc}", file=sys.stderr)
+            return 15
 
     # Rebuild argv[0] so the payload sees a clean command line.
     os.execvp(command[0], command)

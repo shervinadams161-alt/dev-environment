@@ -1,0 +1,30 @@
+# SELF environment profile: sql
+# SQLite is available in-process (Python module, 3.40.1). PostgreSQL and Redis are
+# available as PyPI wheels (pgserver, redislite) — verified working during the audit.
+
+[profile]
+name = "sql"
+description = "SQLite in-process, PostgreSQL (pgserver wheel), Redis (redislite wheel)"
+base = "python"
+egress_profile = "python"
+
+[toolchains.sqlite]
+source = "system"
+binary = "python3"
+verify = "python3 -c 'import sqlite3;print(sqlite3.sqlite_version)'"
+
+[toolchains.pgserver]
+source = "pip"
+packages = ["pgserver"]
+verify = "python3 -c 'import pgserver'"
+required_endpoints = ["pypi.org", "files.pythonhosted.org"]
+optional = true
+note = "provides real PostgreSQL binaries without apt"
+
+[toolchains.redislite]
+source = "pip"
+packages = ["redislite"]
+verify = "python3 -c 'import redislite'"
+required_endpoints = ["pypi.org", "files.pythonhosted.org"]
+optional = true
+note = "provides a real Redis server without apt"
