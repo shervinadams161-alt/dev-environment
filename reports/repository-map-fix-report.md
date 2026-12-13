@@ -1,0 +1,221 @@
+# Repository map — fix report
+
+Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was
+changed, how it was verified, and what remains.
+
+**Branch:** `arena/beaa36f9-dev-environment`
+**Task:** audit and harden the repository-map generation system, fix verified defects, prove the fixes.
+
+No absolute host paths, tokens, or secret values appear below.
+
+---
+
+## 1. Defects confirmed
+
+Every item was reproduced against the checkout before being changed. See the audit report for the
+reproduction of each.
+
+| ID | Defect | Severity | Confirmed by |
+|---|---|---|---|
+| D-1 | Symlink traversal published content from files outside the repository | **High** | A symlink to an external file caused its first line to appear in the generated map |
+| D-2 | Hardcoded `105 files, ~215 KB` while the same file reported 107 files | Medium | Reading the generated document |
+| D-3 | Hardcoded branch name in generated links | Medium | `BRANCH = "arena/..."` constant in the generator |
+| D-4 | Whole files read into memory to extract 110 characters | Medium | `path.read_text()` in `first_line()` |
+| D-5 | Line-oriented `git ls-files` parsing | Low | `stdout.splitlines()` |
+| D-6 | Dead constant `NOISE_SUFFIXES` with a comment claiming behaviour | Low | Definition referenced nowhere |
+| D-7 | `reports/progress.md` cited a non-existent `reports/architecture.md` | Low | File absent; architecture lives in `docs/` |
+| D-8 | README repeated the unmeasured `~215 KB` and four branch-pinned URLs | Medium | Reading the README |
+
+---
+
+## 2. Defects fixed
+
+### Symlink traversal (D-1)
+
+`inspect()` now classifies each tracked path with `os.lstat()` and refuses to open anything but a regular
+file. The check order **is** the security property:
+
+1. `lstat` — describes the link itself, never its target. A missing path stops here.
+2. Symlink → reported as a link with its target as *metadata*; the target is **never opened**.
+3. Not a regular file → reported by kind; special files (FIFOs, devices, sockets) are never opened, because
+   opening a FIFO blocks forever and opening a device node can have side effects.
+4. Only now, confirm the resolved path is still inside the repository, then read — with a bound.
+
+Additionally, an absolute symlink target outside the repository is rendered as `<external target>`, so the
+public document does not disclose the author's filesystem layout.
+
+### Hardcoded statistics (D-2, D-8)
+
+The count is `len(tracked_files())` from the Git index. The archive size was **removed rather than
+measured**: a size written into a file is true only on the day it is written, and the map already lists
+every file with its real size. Nothing in the output claims a byte total it did not measure.
+
+### Hardcoded branch (D-3)
+
+`resolve_reference()` implements a documented resolution order:
+
+1. `--ref` (explicit override)
+2. `SELF_REPO_REF` environment variable
+3. `GITHUB_HEAD_REF` — the pull-request *source* branch, i.e. the code under review
+4. `GITHUB_REF` of the form `refs/heads/<name>` (push)
+5. `refs/tags/<name>` (a tag build genuinely is the tree being built)
+6. `git symbolic-ref --short HEAD`
+7. Nothing — detached HEAD outside CI
+
+When nothing is resolved, the output emits **repository-level links** and says so. It does not invent a
+branch. The repository slug is parsed from the `origin` remote, so a fork or rename does not emit links to
+someone else's repository.
+
+Branch names are percent-encoded per path segment, so `feature/deep/name` yields a valid URL rather than
+an escaped slash.
+
+**Why a detached HEAD is not turned into a SHA:** a SHA links that exact tree, but the map describes the
+working tree, which may have moved on. A link that implies it is the source of the current output when it
+may not be is worse than no link.
+
+### Unbounded reads (D-4)
+
+`read_first_line()` reads at most `MAX_INSPECT_BYTES` (4 KiB) in one `read()`. Binary content is detected
+by a NUL byte in the first chunk and reported as `<binary>` rather than decoded. Invalid UTF-8 is replaced,
+not raised. A partially-read final line is discarded so truncation cannot produce a half-word.
+
+### Git parsing (D-5)
+
+`git ls-files -z` with NUL delimiters, decoded with `surrogateescape` so undecodable bytes survive as a
+path that can still be opened.
+
+### Dead code (D-6)
+
+`NOISE_SUFFIXES` removed. The behaviour it claimed is not needed: `git ls-files` already excludes
+everything untracked, and `.gitkeep` placeholders are shown as 0 B, which is accurate.
+
+### Documentation (D-7, D-8)
+
+- `reports/progress.md` now points at `docs/architecture.md`.
+- README replaces four branch-pinned URLs with a `<branch>` placeholder and no longer states an archive
+  size.
+- `docs/api.md` gains a **Route inventory** section that states 19 routes and defines the scope of that
+  number (landing page included, metrics excluded — they are served on port 9464 by a different module).
+
+### Additional defect found during the work
+
+**The route-count claim was unverifiable.** Nothing checked that 19 was still true. `validate.yml` now
+derives the count from `r.add(...)` calls in the router and fails if `docs/api.md` disagrees, or if a `/v1`
+route is absent from the reference.
+
+---
+
+## 3. Files changed
+
+| File | Change |
+|---|---|
+| `scripts/repo-map.py` | Rewritten: `lstat`-based inspection, bounded reads, `-z` parsing, reference resolution, encoded URLs, dead code removed |
+| `docs/REPOSITORY_MAP.md` | Regenerated (never hand-edited) |
+| `tests/unit/test_repo_map.py` | New: 27 tests |
+| `reports/repository-map-audit.md` | New: findings |
+| `reports/repository-map-fix-report.md` | New: this document |
+| `README.md` | Branch placeholders, no archive size, new route/verification notes |
+| `docs/api.md` | Route inventory section |
+| `reports/progress.md` | Broken architecture reference corrected |
+| `.github/workflows/validate.yml` | Route-count gate added |
+
+---
+
+## 4. Tests executed
+
+| Check | Command | Result |
+|---|---|---|
+| Python compilation | `python -m compileall -q infrastructure scripts tests` | **exit 0** |
+| Repository-map tests | `pytest tests/unit/test_repo_map.py -q` | **27 passed** |
+| Map regeneration | `python scripts/repo-map.py` | **exit 0**, 263 lines |
+| Stale check | `python scripts/repo-map.py --check` | **exit 0** |
+| Full unit suite | `pytest tests -q` | **159 passed, 6 skipped** |
+| Privileged integration | `SELF_TEST_PRIVILEGED=1 pytest tests/integration -q` | **6 passed** |
+| Shell syntax | `for s in scripts/*.sh scripts/recovery/*.sh; do sh -n "$s"; done` | **exit 0** |
+| TOML parse | all tracked `*.toml` | **15 parse** |
+| Required files | explicit list incl. `docs/REPOSITORY_MAP.md` | **all present** |
+| Route inventory | router count vs `docs/api.md` | **19 = 19**, no `/v1` route undocumented |
+| Live doc references | links to `docs/`, `scripts/`, `tests/`, `configs/`, `infrastructure/`, `environments/` | **all resolve** |
+
+### Tests failed
+
+None at the end of the task.
+
+### Tests blocked
+
+None. The repository-map tests build fixture repositories in temporary directories and require no network,
+no root and no external service.
+
+### The tests were proven to catch the bug
+
+A passing security test proves nothing unless it fails when the vulnerability is present. The original
+`read_text()`/`stat()` behaviour was reintroduced deliberately:
+
+```
+$ pytest tests/unit/test_repo_map.py -q -k "symlink or outside or absolute"
+FAILED test_symlink_inside_the_repository_is_reported_not_followed
+FAILED test_symlink_outside_the_repository_is_never_read
+  AssertionError: the generator read a file outside the repository
+  assert 'TOP-SECRET-...R-IN-THE-MAP' not in '# Repository map...'
+FAILED test_symlink_metadata_does_not_leak_absolute_paths
+3 failed, 3 passed
+```
+
+With the fix restored: **27 passed**. The generator was then reverted from a backup and re-verified, so
+the committed file is the fixed one.
+
+---
+
+## 5. Security findings
+
+| Question | Answer after the fix |
+|---|---|
+| Can the generator read a host file? | Only files in the Git index, only if `lstat` says regular, only if the resolved path is inside the repository |
+| Can a symlink be used? | No. A link is reported as a link; its target is never opened. Proved by a test asserting the target's content is absent from the output |
+| Can it disclose an absolute path? | No. External targets render as `<external target>`; a test asserts the temp directory string is absent |
+| Can it leak environment variables? | No `os.environ` read is used for content; `SELF_REPO_REF`, `GITHUB_HEAD_REF` and `GITHUB_REF` are read as *branch names* only and are asserted not to reach the output as values |
+| Can it leak the preview token? | Verified absent: the live token value from `var/run/preview.token` does not appear in the map |
+| Does it list runtime state? | No. Paths come from `git ls-files`, which excludes untracked and ignored files |
+| Does it write outside `docs/`? | No |
+
+The five `secret`-matching lines in the generated map are filenames and descriptions
+(`infrastructure/core/redact.py`, "Secret redaction"), an `.env.example` variable name, and the sentence
+"the preview token is gitignored". No values.
+
+`.gitignore` was reviewed: `var/` subdirectories are ignored wholesale, and only `.gitkeep` placeholders are
+tracked — confirmed by `git ls-files` showing four `var/**/.gitkeep` entries and nothing else under `var/`.
+There are **no tracked symlinks** (`git ls-files -s` shows zero mode `120000`).
+
+---
+
+## 6. Remaining limitations
+
+1. **`--check` compares against the reference resolved in the current environment.** Run it on `main` after
+   merging and the reference changes, so the map differs — by design, since the links must follow the
+   branch. CI resolves its own reference from `GITHUB_HEAD_REF`/`GITHUB_REF`, so the check is stable there.
+   A local `--check` on a detached HEAD will differ from a branch checkout for exactly this reason.
+2. **Nothing detects a symlink added *after* the map is generated** — the guard is in the generator, and CI
+   re-runs it, so a link introduced in the same pull request is caught. A link introduced on a machine
+   without CI would only be caught on the next run.
+3. **The generator reads the first 4 KiB only.** A file whose description appears after a very long header
+   block gets no hint. This is a deliberate trade: unbounded reading to improve a cosmetic field is not
+   worth it.
+4. **Historical audit reports still cite files that no longer exist** (`reports/security-audit.md` and
+   `reports/implementation-roadmap.md` mention scripts and tests that were later removed or renamed). These
+   are records of what was true when written; rewriting them would falsify the record. They are excluded
+   from the live-link check rather than "fixed".
+5. **`docs/REPOSITORY_MAP.md` is English-only**, like the rest of the repository.
+
+---
+
+## 7. Git information
+
+| | |
+|---|---|
+| Branch | `arena/beaa36f9-dev-environment` |
+| Base commit at task start | `b743e4e` |
+| Working tree at task start | clean, no unpushed commits |
+| Force-push | none |
+| History rewrite | none |
+| Push | **not performed** — awaiting explicit approval, per the standing instruction |
+| Merge | **not performed** |

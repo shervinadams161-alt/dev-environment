@@ -89,6 +89,41 @@ jobs:
           print("all documented paths resolve")
           PY
 
+      - name: Documented route count matches the implementation
+        # The endpoint count appeared in three documents with three different meanings before it was
+        # pinned down. This makes the number self-verifying: it is derived from the router and compared
+        # against the number stated in docs/api.md.
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+
+          server = pathlib.Path("infrastructure/api/server.py").read_text()
+          routes = re.findall(r'r\.add\("(GET|POST|DELETE|PUT|PATCH)",\s*"([^"]+)"', server)
+          actual = len(routes)
+
+          api_doc = pathlib.Path("docs/api.md").read_text()
+          m = re.search(r"\*\*(\d+) routes\*\*", api_doc)
+          if not m:
+              print("::error::docs/api.md has no '**N routes**' statement to check")
+              sys.exit(1)
+          documented = int(m.group(1))
+
+          if actual != documented:
+              print(f"::error::router registers {actual} routes but docs/api.md says {documented}")
+              print("Routes found:")
+              for method, path in routes:
+                  print(f"  {method:6} {path}")
+              sys.exit(1)
+          print(f"{actual} routes, and docs/api.md agrees")
+
+          # Every /v1 path in the router should appear somewhere in the API reference.
+          missing = [p for _, p in routes if p.startswith("/v1/") and p.split("{")[0] not in api_doc]
+          if missing:
+              print(f"::error::routes missing from docs/api.md: {missing}")
+              sys.exit(1)
+          print("every /v1 route is documented")
+          PY
+
       - name: Repository map is up to date
         # docs/REPOSITORY_MAP.md is the single file an AI agent reads to find its way around. A stale
         # map is worse than none: it points at files that moved and omits files that were added.

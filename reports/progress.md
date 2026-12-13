@@ -36,7 +36,7 @@ then states what was actually built and tested **here**.
 | PyPI / npm / GitHub | reachable through the allowlisting gateway | V |
 
 Full detail: `reports/environment-audit.md`, `reports/hardware-inventory.md`,
-`reports/network-audit.md`, `reports/security-audit.md`, `reports/architecture.md`.
+`reports/network-audit.md`, `reports/security-audit.md`, `docs/architecture.md`.
 
 ### Architectural consequence of "no KVM, no container runtime"
 

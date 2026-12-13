@@ -110,26 +110,35 @@ scripts/              bootstrap (read-only inspection), install, test, recovery/
 
 ## Reading this repository with an AI
 
-Everything below is public and needs no authentication. All four URLs were fetched successfully before
-being written down here.
+Everything below is public and needs no authentication.
 
 **Give an AI agent one link.** [`docs/REPOSITORY_MAP.md`](docs/REPOSITORY_MAP.md) is a generated index:
 every tracked file with its size and first line, grouped in the order an agent should read them. It
 starts with *"read the status ledger before the implementation"*, because a reader who starts with the
 code will conclude this project is more finished than it is.
 
+Every URL uses a **placeholder for the reference** rather than a branch name written into this file. A
+hardcoded branch goes stale the moment it is merged or renamed, and a README that quietly points at a
+deleted branch is worse than one that asks you to fill in two characters:
+
 | Purpose | URL |
 |---|---|
-| Whole tree, one request (~215 KB) | `https://codeload.github.com/shervinadams161-alt/dev-environment/tar.gz/refs/heads/arena/beaa36f9-dev-environment` |
-| One file, raw | `https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<path>?ref=arena/beaa36f9-dev-environment` with header `Accept: application/vnd.github.raw` |
-| Directory listing | `https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<dir>?ref=arena/beaa36f9-dev-environment` |
-| Browse the branch | https://github.com/shervinadams161-alt/dev-environment/tree/arena/beaa36f9-dev-environment |
+| Whole tree, one request | `https://codeload.github.com/shervinadams161-alt/dev-environment/tar.gz/refs/heads/<branch>` |
+| One file, raw | `https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<path>?ref=<branch>` with header `Accept: application/vnd.github.raw` |
+| Directory listing | `https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<dir>?ref=<branch>` |
+| Browse | `https://github.com/shervinadams161-alt/dev-environment/tree/<branch>` |
 
-Two practical notes: unauthenticated GitHub API calls are capped at **60 per hour per IP**, so prefer the
-tarball for a full read; and the branch name is used rather than `main` because `main` still holds the
-original one-line README until the pull request is merged.
+Substitute `main` once the pull request is merged; before that, the branch under review.
 
-`scripts/repo-map.py` generates the map from `git ls-files`, and CI runs `--check` so it cannot drift.
+Three practical notes:
+
+- Unauthenticated GitHub API calls are capped at **60 per hour per IP**, so prefer the tarball for a full
+  read — it is one request for every file.
+- No archive size is stated here. A size written into a file is true only on the day it is written, and
+  `docs/REPOSITORY_MAP.md` already lists every file with its real size, measured from the Git index.
+- `scripts/repo-map.py` generates the map from `git ls-files` and resolves the branch it links to from
+  the current checkout or the CI environment; it emits repository-level links rather than inventing a
+  branch when it cannot tell (see `--print-ref`). CI runs `--check`, so the committed map cannot drift.
 
 ---
 

@@ -9,6 +9,30 @@ endpoints — there is no privileged in-process shortcut, so a defect cannot hid
 
 ---
 
+## Route inventory
+
+**19 routes** are registered in `infrastructure/api/server.py`. The count is exact and its scope is
+defined here so it cannot be read two ways:
+
+| Included | Count |
+|---|---|
+| `GET /` — the HTML landing page | 1 |
+| `/v1/*` endpoints | 18 |
+| **Total registered routes** | **19** |
+
+Public (no token): `GET /`, `GET /v1/health`, `GET /v1/version`. Everything else requires the bearer
+token.
+
+`GET /v1/health` and `GET /v1/version` are included in the 19. **Metrics are not**: Prometheus exposition
+is served on a separate port (`9464`) by `infrastructure/monitoring/`, not by this router. Counting it
+here would make the number describe two servers.
+
+This section exists because the count appeared in three documents with three different meanings. Any
+future change to the router must update this table; `.github/workflows/validate.yml` fails if a
+documented route is missing from the implementation.
+
+---
+
 ## Conventions
 
 ### Authentication
