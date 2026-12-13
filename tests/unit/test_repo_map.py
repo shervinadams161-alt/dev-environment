@@ -520,3 +520,74 @@ def test_output_does_not_depend_on_how_the_reference_was_found(fixture_repo: Pat
     # The method is still available for a human.
     described = run_generator(fixture_repo, "--print-ref", env={"GITHUB_HEAD_REF": "test-branch"})
     assert "GITHUB_HEAD_REF" in described.stdout
+
+
+# ---------------------------------------------------------------------------------------------
+# Documented numbers must match the implementation (scripts/check-doc-numbers.py)
+# ---------------------------------------------------------------------------------------------
+
+DOC_NUMBERS = Path(__file__).resolve().parent.parent.parent / "scripts" / "check-doc-numbers.py"
+
+
+def load_doc_numbers():
+    spec = importlib.util.spec_from_file_location("doc_numbers_under_test", DOC_NUMBERS)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["doc_numbers_under_test"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_route_count_is_derived_not_guessed(fixture_repo: Path) -> None:
+    """The counter must read the router, so it cannot drift from the code."""
+    module = load_doc_numbers()
+    module.SERVER = fixture_repo / "infrastructure" / "core" / "config.py"
+    # The fixture file registers no routes: the counter must return zero rather than raising or guessing.
+    total, v1 = module.count_routes()
+    assert (total, v1) == (0, 0)
+
+
+def test_documented_route_count_matches_this_repository() -> None:
+    """The real check, run against this checkout: README, progress and api.md must all agree."""
+    result = subprocess.run(
+        [sys.executable, str(DOC_NUMBERS)],
+        capture_output=True, text=True, check=False,
+        cwd=str(DOC_NUMBERS.parent.parent),
+    )
+    assert result.returncode == 0, (
+        f"documented counts disagree with the implementation:\n{result.stdout}\n{result.stderr}"
+    )
+
+
+def test_stale_count_is_detected(tmp_path: Path) -> None:
+    """Inject a wrong number into a copy of the docs and confirm the checker rejects it.
+
+    A checker that cannot fail is not a check. This reproduces the exact drift that was reported:
+    README claiming 18 endpoints when the router registers 19.
+    """
+    repo = tmp_path / "repo"
+    (repo / "infrastructure" / "api").mkdir(parents=True)
+    (repo / "reports").mkdir()
+    (repo / "docs").mkdir()
+
+    # A router with two routes.
+    (repo / "infrastructure" / "api" / "server.py").write_text(
+        'r.add("GET", "/v1/health")\nr.add("GET", "/")\n', encoding="utf-8"
+    )
+    # Documents that claim a different number.
+    (repo / "README.md").write_text("| API | 5 routes |\n", encoding="utf-8")
+    (repo / "reports" / "progress.md").write_text("2 collected\ntext\n", encoding="utf-8")
+    (repo / "docs" / "api.md").write_text("**5 routes** registered\n", encoding="utf-8")
+
+    module = load_doc_numbers()
+    module.REPO_ROOT = repo
+    module.SERVER = repo / "infrastructure" / "api" / "server.py"
+    module.count_tests = lambda: 2  # isolate the route check from pytest
+
+    exit_code = module.main(["--quiet"])
+    assert exit_code == 1, "a wrong route count must fail the check"
+
+
+def test_exempt_files_are_not_checked() -> None:
+    """CHANGELOG release sections are historical: a released count was true when written."""
+    module = load_doc_numbers()
+    assert "CHANGELOG.md" in module.EXEMPT

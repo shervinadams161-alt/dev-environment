@@ -23,7 +23,7 @@ A control plane that gives an AI agent a place to work where a mistake is contai
 | Browser automation | Chromium in-sandbox, screenshot/HTML/console capture | **verified** |
 | Persistent storage | SQLite (WAL) + workspace volumes + snapshots | **verified** |
 | Monitoring | Prometheus exposition, OTel-model spans, log aggregation, health checks | **verified** |
-| Internal API | 18 endpoints, bearer auth, structured errors | **verified** |
+| Internal API | 19 routes (18 under `/v1` + the landing page), bearer auth, structured errors | **verified** |
 
 "Verified" means executed on this host and the output read. It does **not** mean production-grade at
 scale — see [Known limitations](#known-limitations).
@@ -38,7 +38,7 @@ cd dev-environment
 
 scripts/bootstrap.sh            # inspect the host, report what is and is not possible
 scripts/install.sh --dev        # create .venv, install test requirements
-scripts/run-tests.sh            # 132 tests: no root, no network
+scripts/run-tests.sh            # 164 tests: no root, no network
 scripts/run-tests.sh --all      # + 6 privileged integration tests (needs sudo)
 
 .venv/bin/self serve            # API on 8420, metrics on 9464, egress gateway on 8888

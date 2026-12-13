@@ -99,6 +99,43 @@ everything untracked, and `.gitkeep` placeholders are shown as 0 B, which is acc
 
 ### Additional defect found during the work
 
+### Defects reported by an external review, and what was actually true
+
+A review of the published links reported three problems. Checking each against the live public files
+(rather than against a local checkout) separated two stale readings from one real bug:
+
+| Reported | Verdict |
+|---|---|
+| "The map still says *105 files, ~215 KB* while claiming 107 files" | **Not present in the published file.** That text existed only in commit `b743e4e`; it was removed in `079151a`. `git log -S` confirms exactly one commit introduced it and one removed it. Fetching `docs/REPOSITORY_MAP.md` from the public API shows `**110 tracked files**` and no size claim. The reviewer appears to have read a cached or earlier copy. |
+| "`repo-map.py` and `REPOSITORY_MAP.md` are still the old version" | **Not present.** The live `scripts/repo-map.py` is byte-identical to the fixed local copy (637 lines, `os.lstat`, `MAX_INSPECT_BYTES`, `resolve_reference`, no `BRANCH =`, no hardcoded size). |
+| **"README still says 18 endpoints and 132 tests"** | **True, and my fault.** `docs/api.md` and `reports/progress.md` said 19; `README.md` said 18 endpoints and 132 tests. The fix report described the corrections while the README had not been updated to match. |
+
+The third finding is the important one: **I reported the fix without grepping every document for the old
+numbers.** The route-count gate I added only checked `docs/api.md`, so the README's claim was never
+verified by anything.
+
+### The real lesson: numbers stated in prose need a checker, not a careful author
+
+Correcting 18→19 and 132→164 by hand would leave the next drift to be found by a reader again. So the fix
+is a script, `scripts/check-doc-numbers.py`, wired into `validate.yml`:
+
+* it derives the route count from `r.add(...)` calls in the router and the test count from
+  `pytest --collect-only`, then compares both against every document that states them;
+* it defines its terms explicitly, because "endpoint" meant different things in different files: **routes**
+  includes the landing page; **tests** means `tests/unit` collected, because `run-tests.sh` runs that subset
+  by default and the privileged tests are counted separately everywhere as "+ 6";
+* it exempts `CHANGELOG.md` release sections, which are historical records whose numbers were true when
+  written. The 0.1.0 entry is now labelled as a release-time figure rather than silently corrected, which
+  would falsify the record.
+
+Verified by injection: setting the README back to 18 routes / 132 tests makes the checker exit 1 with both
+mismatches named. Four of its own tests cover derivation, real-repository agreement, stale detection, and
+the exemption list.
+
+**One thing the checker found immediately:** after adding tests it reported 164, not the 160 I had written
+by hand a few minutes earlier. The count had already drifted *during the fix for the drift* — which is the
+argument for the script in one line.
+
 ### Two further defects found by CI, after the first push
 
 The first push failed three checks. Both causes were real defects in what I had just written, not

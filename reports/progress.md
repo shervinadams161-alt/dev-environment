@@ -348,7 +348,7 @@ Those seven rows are the difference between "implemented" and "verified".
 | Structured logging | JSONL with `event`, `workspace`, redaction; now actually wired (§ N-13) |
 | No duplicate logic | One egress policy object; one settings tree; one span exporter interface |
 | Minimal pinned deps | Runtime is **stdlib only**; browser runtime is the single exception and is pinned and hashed |
-| Automated tests | 132 collected + 6 privileged integration; privileged ones explicitly skipped rather than faked |
+| Automated tests | 164 collected + 6 privileged integration; privileged ones explicitly skipped rather than faked |
 | Reproducible install | Venv-based; versions pinned in `requirements*.txt` (see §6) |
 | Back up before overwriting | `.bak` copies taken before editing existing configs |
 | Meaningful commits | One commit per component; each commit message states what was verified |

@@ -69,3 +69,4 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - Monitoring: Prometheus exposition (9464), OTel-model spans, log aggregation, capability health checks.
 - Unified API (8420) with bearer auth, structured errors, and the `self` CLI.
 - 132 collected tests (112 functions incl. parametrisation) + 6 privileged integration tests.
+  *(This is the count at the 0.1.0 release. See `reports/progress.md` for the current figure.)*

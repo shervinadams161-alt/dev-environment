@@ -45,7 +45,7 @@ full read; it is a single request.
 
 ## Contents
 
-**110 tracked files.** Sized so you can plan a read without fetching them.
+**111 tracked files.** Sized so you can plan a read without fetching them.
 
 Sizes and first lines come from the Git index and from a bounded read of each file, so they
 cannot drift from the tree. Symbolic links are reported as links and their targets are never
@@ -76,7 +76,7 @@ opened.
 | `reports/network-audit.md` | 10 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 | `reports/progress.md` | 23 KB | inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is |
 | `reports/repository-map-audit.md` | 8 KB | `reports/progress.md`, `docs/*.md`, `SECURITY.md`, `CHANGELOG.md`, and `.github/workflows/`. |
-| `reports/repository-map-fix-report.md` | 12 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
+| `reports/repository-map-fix-report.md` | 15 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
 | `reports/security-audit.md` | 9 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 
 ### Documentation
@@ -196,7 +196,7 @@ opened.
 | `tests/unit/test_cli.py` | 7 KB | Tests for the ``self`` CLI. |
 | `tests/unit/test_core.py` | 9 KB | Tests for host capability detection and configuration loading. |
 | `tests/unit/test_monitoring.py` | 13 KB | Tests for infrastructure.monitoring. |
-| `tests/unit/test_repo_map.py` | 22 KB | Tests for ``scripts/repo-map.py``. |
+| `tests/unit/test_repo_map.py` | 25 KB | Tests for ``scripts/repo-map.py``. |
 | `tests/unit/test_storage.py` | 10 KB | Durable-state tests: SQLite persistence, schema, audit and recovery. |
 
 ### Tooling and CI
@@ -207,8 +207,9 @@ opened.
 |---|---|---|
 | `.github/workflows/security.yml` | 9 KB | name: security |
 | `.github/workflows/test.yml` | 5 KB | name: test |
-| `.github/workflows/validate.yml` | 7 KB | name: validate |
+| `.github/workflows/validate.yml` | 5 KB | name: validate |
 | `scripts/bootstrap.sh` | 6 KB | set -eu |
+| `scripts/check-doc-numbers.py` | 7 KB | Check that numeric claims in the documentation match the implementation. |
 | `scripts/cleanup-mounts.sh` | 2 KB | set -eu |
 | `scripts/install.sh` | 7 KB | set -eu |
 | `scripts/recovery/recover.sh` | 7 KB | set -eu |
