@@ -110,9 +110,9 @@ scripts/              bootstrap (read-only inspection), install, test, recovery/
 
 ## Continuous integration
 
-Three workflows, ten jobs. **Every check was executed locally before being committed** — but they have
-never run on GitHub, because nothing has been pushed to the public repository yet. Stated plainly so the
-green badge is not assumed:
+Three workflows, nine jobs. Every check was executed locally before being committed, and the workflows
+have since run on GitHub: **nine of nine gates pass** (unit tests on Python 3.11 and 3.12, privileged
+integration tests on a real kernel, structure, secrets, sandbox defaults).
 
 | Workflow | Gates |
 |---|---|

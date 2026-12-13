@@ -18,6 +18,15 @@ versioning follows [Semantic Versioning](https://semver.org/).
   from the live router so it cannot drift.
 
 ### Fixed
+- **CI: removed the `dependency-review` job.** It failed on the first real run with *"Dependency review
+  is not supported on this repository"* — a message about repository settings, not about this code, which
+  made the whole check list look broken for no reason. It is also meaningless here: the control plane has
+  no runtime dependencies, so there is nothing to review. The invariant it was meant to protect is
+  covered by `dependency-surface`, which fails if `requirements.txt` stops being empty. That is the
+  stronger check: it guards the property instead of scanning a list that should stay empty.
+- **CI: actions moved to Node 24.** `checkout@v4` and `upload-artifact@v4` target Node 20, which GitHub
+  has deprecated and was forcing onto Node 24 with a warning on every job. Now `checkout@v5`,
+  `setup-python@v5`, `upload-artifact@v5`.
 - **Every removed workspace leaked its cgroup.** The runner bind-mounts the workspace cgroup into the
   rootfs at `root/self-cgroup`, and a mounted cgroup cannot be removed (`rmdir` → `EBUSY`). `remove()`
   destroyed the cgroup before anything unmounted it, so the mount always outlived the removal and each

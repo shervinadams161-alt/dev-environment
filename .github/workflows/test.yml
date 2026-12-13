@@ -18,7 +18,7 @@ jobs:
       matrix:
         python: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -44,7 +44,7 @@ jobs:
     # GitHub-hosted runners provide a normal Linux kernel with cgroup v2 and user namespaces, so the
     # sandbox tests can actually run there. They create real cgroups and netns, hence elevation.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -71,7 +71,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: integration-results-${{ github.run_id }}
           path: /tmp/integration.log
@@ -81,7 +81,7 @@ jobs:
     name: documented behaviours hold
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

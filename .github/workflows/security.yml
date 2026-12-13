@@ -17,7 +17,7 @@ jobs:
     name: secret scanning
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0          # full history: a secret removed in a later commit is still leaked
 
@@ -56,21 +56,21 @@ jobs:
           print("no high-confidence secret patterns found")
           PY
 
-  dependency-review:
-    name: dependency review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/dependency-review-action@v4
-        with:
-          fail-on-severity: moderate
+  # NOTE: actions/dependency-review-action is deliberately NOT used here.
+  #
+  # It requires the repository's Dependency graph to be enabled, and it fails with "Dependency review is
+  # not supported on this repository" otherwise -- a failure that says nothing about this code. More
+  # importantly, this repository has *no* runtime dependencies (the control plane is stdlib-only, see
+  # requirements.txt), so a dependency-vulnerability gate has nothing to review. The real risk -- an
+  # accidental dependency creeping in -- is covered by `dependency-surface` below, which fails if
+  # requirements.txt stops being empty. That check is stronger here: it guards the invariant instead of
+  # scanning a list that is supposed to stay empty.
 
   dependency-surface:
     name: dependency surface is intentional
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Runtime must stay stdlib-only
         # The control plane is stdlib-only by design: it is the security boundary, so every dependency
@@ -109,7 +109,7 @@ jobs:
     name: privileged surface is documented
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: sudo usage must be documented
         # The control plane may use sudo for exactly cgroups and veth. A new, undocumented privileged
@@ -152,7 +152,7 @@ jobs:
     name: sandbox safety defaults
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
