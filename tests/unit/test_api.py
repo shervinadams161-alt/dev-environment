@@ -185,6 +185,39 @@ def test_router_distinguishes_405_from_404() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_index_returns_html_landing_page(api: SelfApiServer) -> None:
+    """Opening the API in a browser must show the service, not a JSON 'no route for GET /'."""
+    host, port = api.address
+    with urllib.request.urlopen(f"http://{host}:{port}/", timeout=10) as response:
+        assert response.status == 200
+        assert response.headers["Content-Type"].startswith("text/html")
+        body = response.read().decode("utf-8")
+    assert "SELF API" in body
+    assert "/v1/health" in body
+    assert "running" in body
+
+
+def test_index_is_public_even_when_a_token_is_configured(settings) -> None:
+    """A landing page behind auth is useless: you cannot read it to learn how to authenticate."""
+    server = SelfApiServer(
+        manager=StubManager(), settings=settings, bind="127.0.0.1", port=0, token="t0ken"
+    )
+    server.start()
+    try:
+        host, port = server.address
+        with urllib.request.urlopen(f"http://{host}:{port}/", timeout=10) as response:
+            assert response.status == 200
+    finally:
+        server.stop()
+
+
+def test_index_escapes_interpolated_values() -> None:
+    from infrastructure.api.server import _escape_html
+
+    assert _escape_html('<script>"x"</script>') == "&lt;script&gt;&quot;x&quot;&lt;/script&gt;"
+
+
+
 def test_version_and_workspace_listing(api: SelfApiServer) -> None:
     status, body = request(api, "GET", "/v1/version")
     assert status == 200

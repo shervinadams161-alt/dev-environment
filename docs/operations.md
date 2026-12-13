@@ -32,6 +32,37 @@ endpoints on the way out.
 
 `SELF_METRICS_BIND=127.0.0.1` to keep metrics host-local.
 
+### Running the browser preview
+
+The committed config binds loopback (`api.bind = "127.0.0.1"`), which is the safe default and is
+enforced: **a non-loopback bind without a token is refused at config load**, not at first request.
+
+The platform preview proxy reaches the sandbox from outside, so the API must listen on `0.0.0.0`.
+Both conditions therefore have to be satisfied together — public bind *and* a token:
+
+```sh
+# generate a token once, keep it out of git (var/ is gitignored)
+openssl rand -hex 24 > var/run/preview.token
+
+SELF_API_TOKEN="$(cat var/run/preview.token)" \
+SELF_API_BIND=0.0.0.0 \
+  .venv/bin/python -m infrastructure.api.cli serve --port 8420 --metrics-port 9464
+```
+
+Then drive it with the CLI:
+
+```sh
+self workspaces list --token "$(cat var/run/preview.token)"
+# --token is accepted before or after the subcommand; SELF_API_TOKEN also works
+```
+
+**`GET /` now returns a small HTML landing page** listing the version, uptime, backend, whether auth is
+enabled, and every registered endpoint. Before this it returned `{"error":{"code":"not_found"}}` for
+`GET /`, so opening the preview looked like the service was down when it was healthy. The page is
+public on purpose: a landing page behind authentication cannot tell you how to authenticate.
+
+Do not put a token in `configs/self.toml` — that file is committed. Use `SELF_API_TOKEN`.
+
 ---
 
 ## 2. Configuration

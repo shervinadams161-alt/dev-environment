@@ -79,6 +79,41 @@ def test_exec_body_is_an_argv_array_never_a_string(captured) -> None:
 
 
 # ---------------------------------------------------------------------------
+# global options in any position
+# ---------------------------------------------------------------------------
+
+
+def test_global_options_are_accepted_before_or_after_the_subcommand(captured) -> None:
+    """``--token`` is a credential; users should not have to know where argparse binds it."""
+    for argv in (
+        ["workspaces", "list", "--token", "t0ken"],
+        ["workspaces", "--token", "t0ken", "list"],
+        ["--token", "t0ken", "workspaces", "list"],
+        ["workspaces", "list", "--token=t0ken"],
+    ):
+        assert cli.main(argv) == 0, argv
+        assert captured.last["token"] == "t0ken", argv
+
+
+def test_global_option_hoisting_keeps_the_command_positional(captured, monkeypatch) -> None:
+    """Hoisting must not let an option value be mistaken for the subcommand."""
+    monkeypatch.setattr(cli, "cmd_exec", spy := _make_spy())
+    cli.main(["exec", "ws-1", "--token", "t0ken", "--", "ls", "-la"])
+    assert spy.seen["ref"] == "ws-1"
+    assert spy.seen["argv"] == ["ls", "-la"]
+    assert captured.last["token"] == "t0ken"
+
+
+def test_hoist_helper_splits_options_from_arguments() -> None:
+    name, hoisted, rest = cli._hoist_global_options(
+        ["workspaces", "list", "--url", "http://x", "--token", "t", "--limit", "5"]
+    )
+    assert name == "workspaces"
+    assert hoisted == ["--url", "http://x", "--token", "t"]
+    assert rest == ["workspaces", "list", "--limit", "5"]
+
+
+# ---------------------------------------------------------------------------
 # exit codes
 # ---------------------------------------------------------------------------
 

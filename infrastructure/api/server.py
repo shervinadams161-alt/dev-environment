@@ -196,6 +196,7 @@ class SelfApiServer:
     # -- routing ------------------------------------------------------------
     def _register_routes(self) -> None:
         r = self.router
+        r.add("GET", "/", self._index, auth=False)
         r.add("GET", "/v1/health", self._health, auth=False)
         r.add("GET", "/v1/version", self._version, auth=False)
         r.add("GET", "/v1/config", self._config)
@@ -226,6 +227,83 @@ class SelfApiServer:
             raise ApiError(401, "unauthorized", "invalid token")
 
     # -- handlers: meta -----------------------------------------------------
+    def _index(self, request: Request, params: dict[str, str]) -> Response:
+        """Landing page.
+
+        Without this, opening the API in a browser (or a live preview) returns a JSON
+        ``404 no route for GET /``, which looks like the service is down when it is healthy. It is
+        generated here rather than served from disk so it cannot drift from the running version.
+        """
+        uptime = round(time.time() - self.started_at, 1)
+        auth = "enabled" if self.token else "disabled (loopback only)"
+        endpoints = sorted(
+            f"{route.method} {route.pattern.pattern.strip('^$').replace('/?', '')}"
+            for route in self.router.routes
+        )
+        rows = "\n".join(
+            f"      <li><code>{_escape_html(line)}</code></li>" for line in endpoints
+        )
+        html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SELF API</title>
+<style>
+  :root {{ color-scheme: dark }}
+  body {{ margin: 0; padding: 2.5rem 1.5rem; background: #0b1020; color: #d6e2f0;
+         font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, sans-serif; }}
+  main {{ max-width: 46rem; margin: 0 auto; }}
+  h1 {{ font-size: 1.55rem; margin: 0 0 .25rem; color: #fff; letter-spacing: -.01em; }}
+  .sub {{ color: #8b9bb4; margin: 0 0 1.75rem; font-size: .9rem; }}
+  .status {{ display: inline-flex; align-items: center; gap: .5rem; padding: .35rem .7rem;
+             border-radius: 999px; background: #10251a; color: #7ee787;
+             border: 1px solid #1d4a2d; font-size: .82rem; font-weight: 600; }}
+  .dot {{ width: .5rem; height: .5rem; border-radius: 50%; background: #7ee787; }}
+  dl {{ display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1.25rem;
+        margin: 1.5rem 0; font-size: .88rem; }}
+  dt {{ color: #8b9bb4; }}
+  dd {{ margin: 0; font-variant-numeric: tabular-nums; }}
+  h2 {{ font-size: .8rem; text-transform: uppercase; letter-spacing: .08em;
+        color: #8b9bb4; margin: 2rem 0 .6rem; font-weight: 600; }}
+  ul {{ list-style: none; padding: 0; margin: 0; display: grid; gap: .3rem; }}
+  li {{ background: #111a2e; border: 1px solid #1c2740; border-radius: 6px;
+        padding: .45rem .7rem; }}
+  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem;
+          color: #a5d6ff; }}
+  a {{ color: #79b8ff; }}
+  footer {{ margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid #1c2740;
+            color: #6b7c96; font-size: .8rem; }}
+</style>
+</head>
+<body>
+<main>
+  <h1>SELF API</h1>
+  <p class="sub">isolated AI software-engineering environment</p>
+  <p class="status"><span class="dot"></span>running</p>
+  <dl>
+    <dt>version</dt><dd>v{API_VERSION}</dd>
+    <dt>uptime</dt><dd>{uptime}s</dd>
+    <dt>execution backend</dt><dd>{_escape_html(_backend_name(self.manager))}</dd>
+    <dt>authentication</dt><dd>{auth}</dd>
+    <dt>metrics</dt><dd>:9464/metrics (separate port)</dd>
+  </dl>
+  <h2>Endpoints</h2>
+  <ul>
+{rows}
+  </ul>
+  <footer>
+    Health: <a href="/v1/health">/v1/health</a> &middot;
+    Version: <a href="/v1/version">/v1/version</a><br>
+    Drive this API with the <code>self</code> CLI, or read <code>docs/api.md</code>.
+  </footer>
+</main>
+</body>
+</html>
+"""
+        return Response(200, html.encode("utf-8"),
+                        {"Content-Type": "text/html; charset=utf-8"})
+
     def _health(self, request: Request, params: dict[str, str]) -> Response:
         if self.health is None:
             payload = {"status": "ok", "checks": [], "version": API_VERSION}
@@ -624,6 +702,14 @@ def _backend_name(manager: Any) -> str:
     """``backend_name`` is a method on the manager but an attribute on some backends."""
     value = getattr(manager, "backend_name", None)
     return str(value() if callable(value) else (value or "namespace"))
+
+
+def _escape_html(value: Any) -> str:
+    """Minimal HTML escaping. Used for text interpolated into the landing page."""
+    return (
+        str(value).replace("&", "&amp;").replace("<", "&lt;")
+        .replace(">", "&gt;").replace('"', "&quot;")
+    )
 
 
 def _python_version() -> str:

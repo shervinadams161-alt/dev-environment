@@ -275,7 +275,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     serve = subparsers.add_parser("serve", help="run the API and metrics endpoints")
-    serve.add_argument("--bind", default="127.0.0.1")
+    # No default here on purpose: a hardcoded default silently overrode `api.bind` in
+    # configs/self.toml, so the configured value could never take effect. None means "use config".
+    serve.add_argument("--bind", default=None, help="override api.bind from configs/self.toml")
     serve.add_argument("--port", type=int, default=None, help="default from configs/self.toml")
     serve.add_argument("--metrics-port", type=int, default=9464)
     serve.add_argument("--metrics-bind", default="0.0.0.0")
@@ -361,6 +363,42 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: Global options that may appear anywhere on the command line.
+_GLOBAL_OPTS = ("--url", "--token")
+
+#: Subcommands that take a further subcommand, so a global option must go after both words.
+_NESTED_SUBCOMMANDS = frozenset({"workspaces", "snapshot"})
+
+
+def _hoist_global_options(argv: list[str]) -> tuple[str | None, list[str], list[str]]:
+    """Move ``--url``/``--token`` (and their values) to the front of ``argv``.
+
+    argparse attaches options to the subparser they follow, so ``self workspaces list --token T``
+    failed with "unrecognized arguments" while ``self workspaces --token T list`` worked. Users should
+    not have to know where argparse draws that line, especially when the value is a credential that
+    usually comes from the environment.
+    """
+    hoisted: list[str] = []
+    rest: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token in _GLOBAL_OPTS and index + 1 < len(argv):
+            hoisted.extend([token, argv[index + 1]])
+            index += 2
+            continue
+        if any(token.startswith(option + "=") for option in _GLOBAL_OPTS):
+            hoisted.append(token)
+        else:
+            rest.append(token)
+        index += 1
+    # The subcommand must stay first; options are inserted immediately after it (and after the nested
+    # subcommand, when there is one) because that is where argparse binds global options.
+    if not rest:
+        return None, hoisted, rest
+    return rest[0], hoisted, rest
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     raw = list(argv if argv is not None else sys.argv[1:])
@@ -370,6 +408,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if raw and raw[0] == "exec" and "--" in raw:
         split = raw.index("--")
         raw, command = raw[:split], raw[split + 1 :]
+    command_name, hoisted, raw = _hoist_global_options(raw)
+    if hoisted and command_name is not None:
+        # Insert the global options directly after the subcommand (and any nested subcommand) so
+        # argparse binds them to the parser that declares them, wherever the user typed them.
+        insert_at = 1
+        # A nested subcommand (e.g. "workspaces list") is a bare word right after the command name.
+        if len(raw) > 1 and raw[1] in _NESTED_SUBCOMMANDS:
+            insert_at = 2
+        raw = raw[:insert_at] + hoisted + raw[insert_at:]
     args = parser.parse_args(raw)
     if hasattr(args, "func") and args.func is cmd_exec:
         args.argv = command
