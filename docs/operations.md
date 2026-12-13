@@ -307,6 +307,13 @@ everything.
 cgroup was created, or its payload escaped the cgroup. See `reports/implementation-notes.md` N-15;
 this exact symptom was a real bug where limits were configured and never applied.
 
+**`cgroup removal deferred` in the log** — a workspace cgroup could not be removed because something
+still held it mounted (`rmdir: Device or resource busy`). This was a real leak (§ N-16): every removed
+workspace left a stale `self-ws-*` directory, and the message's wording made it look self-healing. It is
+fixed, so seeing it now means either an older workspace predates the fix, or a process survived
+`cgroup.kill`. Both are handled by `scripts/recovery/recover.sh`, which removes empty workspace cgroups
+and reports any that still have processes.
+
 **Disk full** — `var/images/browser` is ~256 MB and snapshots accumulate. Check with
 `self workspaces list`, `sqlite3 var/state/self.db 'select count(*) from snapshots'`, and
 `du -sh var/*`.

@@ -18,6 +18,13 @@ versioning follows [Semantic Versioning](https://semver.org/).
   from the live router so it cannot drift.
 
 ### Fixed
+- **Every removed workspace leaked its cgroup.** The runner bind-mounts the workspace cgroup into the
+  rootfs at `root/self-cgroup`, and a mounted cgroup cannot be removed (`rmdir` → `EBUSY`). `remove()`
+  destroyed the cgroup before anything unmounted it, so the mount always outlived the removal and each
+  deleted workspace left a stale `self-ws-*` directory. The only symptom was a WARNING phrased as
+  "removal deferred", which implied the kernel would finish later — it never does. Reported by
+  `scripts/recovery/recover.sh` finding debris after *ordinary* use. Fixed by releasing mounts under the
+  workspace root before destroying the cgroup, in both `stop()` and `remove()`.
 - **Resource limits were configured but never applied.** A 256 MiB workspace could allocate 400 MB;
   `memory.peak` stayed at 0. The control plane attached the `unshare` wrapper pid instead of the
   payload, and `/sys` is not mounted inside the sandbox so the cgroup was unreachable from within.
@@ -52,4 +59,4 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - Isolated Chromium automation: npm-provisioned, screenshot/HTML/console capture, artifact archiving.
 - Monitoring: Prometheus exposition (9464), OTel-model spans, log aggregation, capability health checks.
 - Unified API (8420) with bearer auth, structured errors, and the `self` CLI.
-- 68 unit tests + 5 privileged integration tests.
+- 132 collected tests (112 functions incl. parametrisation) + 6 privileged integration tests.

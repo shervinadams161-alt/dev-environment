@@ -257,10 +257,10 @@ Measured, not estimated:
 
 ```
 $ .venv/bin/python -m pytest tests -q
-132 passed, 5 skipped in 6.94s
+132 passed, 6 skipped in 6.89s
 
 $ SELF_TEST_PRIVILEGED=1 .venv/bin/python -m pytest tests/integration -q
-5 passed in 3.81s
+6 passed in 4.88s
 ```
 
 | Module | Tests | Proves |
@@ -270,7 +270,28 @@ $ SELF_TEST_PRIVILEGED=1 .venv/bin/python -m pytest tests/integration -q
 | `tests/unit/test_core.py` | 38 | every capability probe is a total function that agrees with independent observation; config refuses unsafe defaults; `Settings` is immutable |
 | `tests/unit/test_monitoring.py` | 26 | Prometheus exposition validity, audit window arithmetic, log aggregation |
 | `tests/unit/test_storage.py` | 19 | schema, WAL, transaction rollback, per-thread connections, audit ordering/pruning, **corruption behaviour**, concurrent writers |
-| `tests/integration/test_resource_limits.py` | 5 | isolation, memory/pid limits applied, no host secret leakage, timeouts |
+| `tests/integration/test_resource_limits.py` | 6 | isolation, memory/pid limits applied, no host secret leakage, timeouts, **no cgroup leaked on removal** |
+
+### A production bug found by reading the log, not by a test
+
+`reports/implementation-notes.md` **N-16**: every removed workspace leaked its cgroup. The log said
+`cgroup.destroy_deferred … rmdir: Device or resource busy` on an ordinary deletion — a WARNING whose
+wording ("deferred") implied the kernel would finish later. It never does.
+
+Cause: the runner bind-mounts the workspace cgroup into the rootfs at `root/self-cgroup` (§ N-15), and a
+mounted cgroup cannot be removed. `remove()` destroyed the cgroup before anything unmounted it, so the
+mount always outlived the removal. Fixed by releasing mounts under the workspace root first, in both
+`stop()` and `remove()`.
+
+**My first fix was wrong, and the suite still passed.** I assumed `cgroup.kill` reaps asynchronously and
+added a polling wait plus tests. Everything was green with the wait removed, which is what forced the
+check. Measuring directly settled it: `echo 1 > cgroup.kill; cat cgroup.procs` printed **empty** and
+`rmdir` returned 0 — kill is synchronous here. The speculative code was reverted.
+
+The final test was only trusted once it **failed against the reverted ordering** with the exact
+`cgroup removal deferred` warning in the captured log. Three cycles of create → 3×execute → remove now
+leave `/sys/fs/cgroup` empty, and `scripts/recovery/recover.sh` reports "Nothing to repair" after normal
+use.
 
 ### Two tests that were wrong, and what they taught
 
@@ -288,7 +309,7 @@ Writing `test_core.py` and `test_storage.py` produced findings rather than just 
    unrecoverable case fails **loudly at open** with `StorageError`, rather than being treated as an empty
    database — which would orphan every workspace while health checks stayed green.
 
-The 5 skipped-by-default tests are the ones that would have caught § N-15: they allocate past a cgroup
+The 6 skipped-by-default tests are the ones that would have caught § N-15 and § N-16: they allocate past a cgroup
 limit, assert the payload is in its own cgroup, and assert no host secret leaks. They are skipped by
 default only because they need root; **the skip reason says so**, so a green default run never implies
 root-level verification that did not happen.
@@ -327,7 +348,7 @@ Those seven rows are the difference between "implemented" and "verified".
 | Structured logging | JSONL with `event`, `workspace`, redaction; now actually wired (§ N-13) |
 | No duplicate logic | One egress policy object; one settings tree; one span exporter interface |
 | Minimal pinned deps | Runtime is **stdlib only**; browser runtime is the single exception and is pinned and hashed |
-| Automated tests | 62 unit + 5 privileged integration; privileged ones explicitly skipped rather than faked |
+| Automated tests | 132 collected + 6 privileged integration; privileged ones explicitly skipped rather than faked |
 | Reproducible install | Venv-based; versions pinned in `requirements*.txt` (see §6) |
 | Back up before overwriting | `.bak` copies taken before editing existing configs |
 | Meaningful commits | One commit per component; each commit message states what was verified |

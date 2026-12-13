@@ -39,7 +39,7 @@ cd dev-environment
 scripts/bootstrap.sh            # inspect the host, report what is and is not possible
 scripts/install.sh --dev        # create .venv, install test requirements
 scripts/run-tests.sh            # 132 tests: no root, no network
-scripts/run-tests.sh --all      # + 5 privileged integration tests (needs sudo)
+scripts/run-tests.sh --all      # + 6 privileged integration tests (needs sudo)
 
 .venv/bin/self serve            # API on 8420, metrics on 9464, egress gateway on 8888
 .venv/bin/self doctor           # one-shot health report

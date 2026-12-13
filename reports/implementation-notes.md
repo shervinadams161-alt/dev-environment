@@ -441,3 +441,65 @@ limits in earlier reports has been corrected in `reports/progress.md`.
 **Lesson recorded for the next phase:** "the limit is configured" and "the limit is enforced" are
 different claims, and only allocating past the limit distinguishes them. Configuration was never the
 hard part.
+
+---
+
+## N-16. Every removed workspace leaked its cgroup — and the log called it "deferred"
+
+**Found by:** reading the production JSONL log after an ordinary workspace deletion, and noticing
+`cgroup.destroy_deferred … rmdir: Device or resource busy` on a workspace that had done nothing unusual.
+
+**Symptom.** Each removed workspace left `/sys/fs/cgroup/self-ws-<id>` behind permanently. The log line
+was a WARNING, not an error, and its wording ("removal deferred") implied the kernel would finish the
+job later. It never does. `scripts/recovery/recover.sh` had debris to clean after *normal use*, which is
+how the leak was confirmed: debris should appear after a crash, not after `self workspaces rm`.
+
+**Cause.** The runner bind-mounts the workspace's cgroup leaf into the sandbox root at
+`root/self-cgroup` so a payload can add itself to its own cgroup (N-15). **A cgroup that is still
+bind-mounted cannot be removed** — `rmdir` returns `EBUSY`. `remove()` called `cgroups.destroy()`
+*before* `rtree(layout.base)`, and `teardown()` (the only thing that unmounts the rootfs, via
+`_unmount_all`) ran later or not at all. So the mount always outlived the attempted removal.
+
+**Fix.** Release the mounts under the workspace root *before* destroying the cgroup, in both `stop()`
+and `remove()`, via a new `_release_cgroup_mount()`. It reads `/proc/mounts`, filters to paths under the
+root, and unmounts deepest-first with `umount -l` (lazy, so a busy mount still detaches). When
+`keep_stopped_rootfs` is true, `stop()` releases only the mount and keeps the rootfs.
+
+**Verification.** Three create → 3×execute → remove cycles, checking `/sys/fs/cgroup` immediately after
+each removal:
+
+```
+cycle 0: cgroup removed=True
+cycle 1: cgroup removed=True
+cycle 2: cgroup removed=True
+LEFTOVERS: none
+```
+
+Before the fix the same script printed `cgroup after remove: True` and logged `cgroup removal deferred`.
+
+### The part worth recording: I fixed the wrong thing first
+
+My first hypothesis was that `cgroup.kill` reaps asynchronously, so `rmdir` raced the kernel. I added a
+`_wait_for_empty()` poll and an integration test — and the whole suite **passed with the fix removed**,
+which is the only reason I kept looking. I then measured the hypothesis directly:
+
+```
+sudo -n sh -c 'echo 1 > …/cgroup.kill; cat …/cgroup.procs; rmdir …'
+procs right after kill: []      # already empty
+rmdir rc=0
+```
+
+`cgroup.kill` reaps synchronously on this kernel. The hypothesis was wrong, the added code was dead
+weight, and the test could not distinguish fixed from broken. Both were reverted.
+
+Two lessons, both about method rather than code:
+
+1. **A test that passes with the bug present is worse than no test**, because it certifies the bug. I
+   only trusted the final test after watching it fail against the reverted ordering with the exact
+   `cgroup removal deferred` warning in the captured log.
+2. **A plausible mechanism is not a diagnosis.** The first hypothesis was internally consistent and
+   completely wrong. The measurement that settled it took one command.
+
+**Also corrected:** the warning text. "removal deferred" describes an intention the kernel does not
+have. It now logs `cgroup.destroy_deferred` with whatever `rmdir` said, and the recovery script is the
+documented remedy — rather than the phrasing implying the situation is self-healing.

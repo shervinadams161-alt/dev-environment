@@ -41,6 +41,7 @@ from ..core.errors import (
     SandboxError,
     ValidationError,
 )
+from ..core.environment import run_privileged
 from ..core.ids import PREFIX_SNAPSHOT, PREFIX_WORKSPACE, new_id
 from ..core.logging import get_logger, log_event
 from ..core.paths import dir_size, resolve_under, state_root
@@ -517,10 +518,15 @@ Files written here survive `stop`/`start` and are included in snapshots.
         if plan is not None:
             self.close_gateway_listener(plan.gateway_ip)
         self.networks.teardown(workspace.id)
-        self.cgroups.destroy(workspace.id)
         layout = self.layout_for(workspace)
+        # The runner bind-mounts the workspace cgroup into the rootfs at root/self-cgroup, and a cgroup
+        # that is still mounted cannot be removed (rmdir -> EBUSY). Teardown unmounts the rootfs and must
+        # therefore run *before* destroy(). When the rootfs is kept, release just the mount.
         if not self.settings.runtime.keep_stopped_rootfs:
             SandboxPreparer(layout).teardown(keep_project=True, keep_logs=True)
+        else:
+            self._release_cgroup_mount(layout)
+        self.cgroups.destroy(workspace.id)
         workspace = self._set_state(self.get(workspace_id), WorkspaceState.STOPPED)
         self.db.record_audit("workspace.stop", workspace=workspace.id)
         return workspace
@@ -534,8 +540,11 @@ Files written here survive `stop`/`start` and are included in snapshots.
         if plan is not None:
             self.close_gateway_listener(plan.gateway_ip)
         self.networks.teardown(workspace.id)
-        self.cgroups.destroy(workspace.id)
         layout = self.layout_for(workspace)
+        # Unmount before destroy(), for the reason given in stop(). This was a real leak: every removed
+        # workspace left a stale self-ws-* cgroup, reported only as a WARNING.
+        self._release_cgroup_mount(layout)
+        self.cgroups.destroy(workspace.id)
         if preserve_project:
             export_dir = self.settings.paths.artifacts / "preserved" / workspace.id
             export_dir.mkdir(parents=True, exist_ok=True)
@@ -554,6 +563,44 @@ Files written here survive `stop`/`start` and are included in snapshots.
             "workspace.remove", workspace=workspace.id, payload={"preserved": preserve_project}
         )
         return workspace
+
+    def _release_cgroup_mount(self, layout: Any) -> None:
+        """Unmount every mount under the workspace root, so the cgroup can be removed.
+
+        The execution runner bind-mounts the workspace's cgroup leaf into the sandbox root at
+        ``root/self-cgroup`` so a process inside the namespace can add itself to its own cgroup (see
+        ``_bind_cgroup_into_root`` and § N-15 in ``reports/implementation-notes.md``). A cgroup that is
+        still bind-mounted **cannot be removed**: ``rmdir`` returns ``EBUSY``.
+
+        Teardown of the rootfs already unmounts these, but ``remove()`` used to destroy the cgroup before
+        tearing anything down, so every removed workspace leaked its ``self-ws-*`` cgroup directory. The
+        only visible symptom was a WARNING (``cgroup.destroy_deferred``), which is why it read as
+        cosmetic; it made ``scripts/recovery/recover.sh`` find debris after ordinary use, not just after
+        crashes.
+
+        Best effort by design: failing workspace removal would be worse than a leaked cgroup that the
+        recovery script can find.
+        """
+        root = Path(getattr(layout, "root", "") or "")
+        if not str(root) or not root.exists():
+            return
+        try:
+            mounts = [
+                line.split()[1]
+                for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines()
+                if len(line.split()) > 1 and line.split()[1].startswith(str(root))
+            ]
+        except OSError:  # pragma: no cover - /proc unavailable
+            return
+        # Deepest first, so a bind mount nested under another is released before its parent.
+        for target in sorted(mounts, key=len, reverse=True):
+            code, out = run_privileged(["umount", "-l", target], timeout=15)
+            if code != 0:  # pragma: no cover
+                log.warning(
+                    "cgroup unmount failed",
+                    extra={"event": "cgroup.unmount_failed", "path": target,
+                           "output": (out or "").strip()[:200]},
+                )
 
     # -- execution ----------------------------------------------------------
     def execute(
