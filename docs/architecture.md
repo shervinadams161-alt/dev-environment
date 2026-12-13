@@ -72,7 +72,7 @@ Module map:
 | D | `storage/postgres.py`, `redis.py` | optional managed services (PyPI wheels) |
 | E | `security/landlock.py` | Landlock ruleset application |
 | E | `networking/netns.py`, `proxy.py`, `dns.py`, `policy.py` | isolation + egress control |
-| F | `monitoring/metrics.py`, `health.py`, `audit.py` | metrics, health, audit sink |
+| F | `monitoring/{metrics,tracing,logs,health,server}.py` | Prometheus exposition, OTel-model spans, log aggregation, capability health checks |
 
 ---
 
@@ -279,7 +279,9 @@ without changing callers.
 
 - **Metrics**: `GET /metrics` in Prometheus text format — workspaces by state, executions total/duration,
   failures, cgroup memory, disk usage, egress allows/denies, artifact store size. No external server needed;
-  `monitoring/prometheus.yml` is provided for when one exists.
+  `monitoring/prometheus.yml` is **not** provided — there is no Prometheus here to read it, and
+  shipping an unvalidated config file implies a deployment that was never tested. The exposition
+  endpoint is what matters and it is verified.
 - **Logs**: one JSON object per line, `ts, level, logger, event, workspace, exec, duration_ms, …`, with
   secrets redacted. Written to `var/logs/self.log` and stdout.
 - **Health**: `GET /health` and `self doctor` probe each subsystem (paths writable, cgroup available, sudo

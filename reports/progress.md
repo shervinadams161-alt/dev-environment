@@ -183,7 +183,22 @@ seam where one would plug in.
 
 Three bugs found by testing, including a metric that silently counted all events ever (§ N-13).
 
-### Component 8 — Storage and databases
+### Component 8 — Unified API
+
+| | |
+|---|---|
+| Code | `infrastructure/api/{server,cli,__init__}.py` |
+| Docs | `docs/api.md` |
+| Tests | `tests/unit/test_api.py` (25), `tests/unit/test_cli.py` (11) |
+| Mark | **V** — 15 endpoints over real HTTP against a real workspace |
+
+`POST /exec` takes an argv array; a `command` string is refused with `400 invalid_argv`. A bearer token
+is compared in constant time, and the server refuses to bind a non-loopback address without one. Errors
+are structured and never leak internals; a non-zero command exit is HTTP 200. Five pre-existing bugs
+surfaced here, one of which (logging able to crash the operation it describes) had been latent since the
+first commit.
+
+### Component 9 — Storage and databases
 
 | | |
 |---|---|
@@ -203,9 +218,17 @@ memory (3.85 GiB total) and is **not claimed as done**.
 ## 3. Test suite
 
 ```
-$ .venv/bin/python -m pytest tests/ -q
-26 passed in 0.68s
+$ scripts/run-tests.sh                 # unit: no root, no network
+62 passed, 5 skipped in 4.87s
+
+$ scripts/run-tests.sh --all           # + privileged integration
+5 passed in 3.91s
 ```
+
+The 5 skipped-by-default tests are the ones that would have caught § N-15 — they allocate past a cgroup
+limit, assert the payload is in its own cgroup, and assert no host secret leaks. They are skipped by
+default only because they need root; the skip reason says so, so a green default run never implies
+root-level verification that did not happen.
 
 `pytest` could not be installed system-wide (PEP 668 — correctly refused) so a project venv is used,
 which is also the reproducible answer.
@@ -226,7 +249,7 @@ that did not happen — the skip reason says so.
 | Structured logging | JSONL with `event`, `workspace`, redaction; now actually wired (§ N-13) |
 | No duplicate logic | One egress policy object; one settings tree; one span exporter interface |
 | Minimal pinned deps | Runtime is **stdlib only**; browser runtime is the single exception and is pinned and hashed |
-| Automated tests | 26 unit tests; privileged ones explicitly skipped rather than faked |
+| Automated tests | 62 unit + 5 privileged integration; privileged ones explicitly skipped rather than faked |
 | Reproducible install | Venv-based; versions pinned in `requirements*.txt` (see §6) |
 | Back up before overwriting | `.bak` copies taken before editing existing configs |
 | Meaningful commits | One commit per component; each commit message states what was verified |
@@ -280,8 +303,19 @@ permits. The two most consequential gaps are structural, not oversights: **no KV
 (so isolation is namespace-based, not VM-based) and **no reachable database or monitoring servers**
 (so storage is SQLite and metrics are exposition-only).
 
-The pattern worth noting is where the bugs were: every significant defect found in the last three
-phases was found by **running the thing and looking at the output** — a screenshot path that pointed
-at a directory that did not exist, a TLS trust store that was correct but unread, a metric that
-matched every row because `'T' > ' '`, a log aggregator pointed at a directory nobody writes to. None
-of them would have been caught by checking that installation succeeded.
+The pattern worth noting is where the bugs were. Every significant defect in the last four phases was
+found by **running the thing and looking at the output**, and none would have been caught by checking
+that installation succeeded:
+
+* a screenshot path that pointed at a directory that did not exist on the host;
+* a TLS trust store that was correct but that Chromium does not read;
+* a metric that matched every row forever because `'T' > ' '`;
+* a log aggregator pointed at a directory nobody writes to;
+* a logging call that could crash the operation it was describing;
+* **and the serious one: resource limits that were configured on a cgroup containing no process**, so a
+  256 MiB workspace could allocate 400 MB. That one survived every phase because "the limit is
+  configured" had been silently treated as "the limit is enforced". It took allocating past the limit
+  to see it, which is now a test.
+
+That last finding is the honest headline of this build: the isolation architecture was sound from early
+on, but *proof* of enforcement was missing for most of it.
