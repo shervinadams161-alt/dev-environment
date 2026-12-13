@@ -81,7 +81,20 @@ Structured JSONL logging exists with rotation, but **was never called** until th
 | Health | `check_database` |
 | Mark | **V** — all eight lifecycle transitions pass; state survives restarts (SQLite, WAL) |
 
-CPU quota, memory limit and pids limit are enforced by cgroup v2 and observed (`memory.peak`, `cpu.stat`).
+CPU quota, memory limit and pids limit are enforced by cgroup v2 — **but only after a critical fix**
+(§ N-15). Until 2026-12-13 the limits were configured and *not* applied: the control plane attached the
+`unshare` wrapper pid instead of the payload, so a 256 MiB workspace could allocate 400 MB and
+`memory.peak` stayed at 0. Verified after the fix:
+
+```
+inside:     0::/self-ws-<id>          (the payload is in its own cgroup)
+100MB       accepted
+400MB       OOM-killed   (memory.events: oom_kill 4, max 70)
+memory.peak 268435456 = the configured 256 MiB
+```
+
+The earlier line in this report claiming verification was wrong, and has been corrected rather than
+quietly deleted.
 
 ### Component 3 — Execution runtime
 

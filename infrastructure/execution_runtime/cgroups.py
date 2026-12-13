@@ -148,6 +148,24 @@ class CgroupManager:
         # cpu
         self._write(path, "cpu.max", limits.cpu_max())
 
+    def delegate(self, workspace_id: str, uid: int, gid: int) -> bool:
+        """Hand the cgroup's ``cgroup.procs`` to the workspace uid.
+
+        The payload attaches *itself* (see ENTRY_TEMPLATE step 8) because with ``unshare --pid --fork``
+        the pid the control plane holds is the wrapper, not the payload.  For that to work the uid that
+        the entry script still runs as (root, before ``setpriv``) must be able to write the file — which
+        it can — but delegating also makes the cgroup inspectable by the workload and keeps the control
+        plane out of the hot path.  Returns True when the ownership change succeeded, so callers can log
+        an honest warning instead of assuming limits are active.
+        """
+        path = self._path(workspace_id)
+        if not path.exists():
+            return False
+        code, _ = run_privileged(
+            ["chown", f"{uid}:{gid}", str(path / "cgroup.procs")], timeout=10
+        )
+        return code == 0
+
     def attach(self, workspace_id: str, pid: int) -> None:
         """Move a process into the workspace cgroup."""
         path = self._path(workspace_id)

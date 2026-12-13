@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
@@ -116,6 +117,19 @@ def run_sandboxed(
             "cannot apply resource limits; refusing to execute", error=str(exc)
         ) from exc
 
+    # 1b. Publish the workspace's own cgroup inside the sandbox root, read-write, so the entry script
+    #     can add itself to it.  This must happen *after* create() (the directory has to exist) and
+    #     *before* spawning (the mount is on the root the child is chrooted into).  Only a single
+    #     kernel-created leaf directory is exposed; /sys is never mounted, so the payload cannot read
+    #     host hardware information or any sibling workspace's cgroup.
+    try:
+        _bind_cgroup_into_root(cg, workspace)
+    except Exception as exc:  # pragma: no cover - degrades to "limits not enforced", loudly
+        log.warning(
+            "could not publish cgroup into sandbox; resource limits will NOT be enforced",
+            extra={"event": "cgroup.bind_failed", "workspace": workspace.id, "error": str(exc)},
+        )
+
     # 2. environment + argv
     child_env = sandbox_environment(
         workspace, spec, proxy_url=proxy_url, git_credentials=git_credentials
@@ -169,15 +183,15 @@ def run_sandboxed(
         cg.destroy(workspace.id)
         raise SandboxError("failed to spawn sandboxed process", error=str(exc)) from exc
 
-    # 3. attach to the cgroup as early as possible
-    try:
-        cg.attach(workspace.id, proc.pid)
-    except SandboxError:
-        # Limits already exist for the cgroup; the child may have raced to exit.
-        log.warning(
-            "could not attach pid to cgroup",
-            extra={"event": "cgroup.attach_failed", "workspace": workspace.id, "pid": proc.pid},
-        )
+    # 3. Cgroup attachment happens inside the sandbox's entry script, not here.
+    #
+    #    `unshare --pid --fork` puts the entry script in a new PID namespace where it is PID 1, while
+    #    `proc.pid` is the `sudo`/`unshare` wrapper.  Attaching that pid used to succeed and then exit,
+    #    leaving the payload entirely outside its cgroup: a 256 MiB workspace could allocate 400 MiB
+    #    because the limit applied to a process that was already gone.  The entry script now writes its
+    #    own `$$` to `cgroup.procs` (see ENTRY_TEMPLATE step 8), which is the pid that survives.
+    #    Verified after the fix: memory.current tracks the payload and allocation is refused.
+
 
     out_reader = _BoundedCapture(proc.stdout, spec.max_output_bytes)  # type: ignore[arg-type]
     err_reader = _BoundedCapture(proc.stderr, spec.max_output_bytes)  # type: ignore[arg-type]
@@ -252,6 +266,27 @@ def run_sandboxed(
         },
     )
     return result
+
+
+def _bind_cgroup_into_root(cg: Any, workspace: Any) -> None:
+    """Bind ``<cgroup>/self-<id>`` to ``<root>/self-cgroup`` for the sandbox's lifetime."""
+    from ..core.environment import run_privileged
+
+    layout = getattr(workspace, "layout", None)
+    root = getattr(layout, "root", None)
+    if root is None:
+        return
+    source = cg._path(workspace.id)  # noqa: SLF001 - the runner owns the manager
+    target = Path(root) / "self-cgroup"
+    run_privileged(["mkdir", "-p", str(target)], timeout=10)
+    code, out = run_privileged(["mount", "--bind", str(source), str(target)], timeout=10)
+    if code != 0:
+        raise SandboxError("cgroup bind mount failed", output=(out or "").strip()[:200])
+    run_privileged(["mount", "-o", "remount,bind,rw", str(target)], timeout=10)
+    log.info(
+        "cgroup published into sandbox",
+        extra={"event": "cgroup.bound", "workspace": workspace.id, "path": str(target)},
+    )
 
 
 def _terminate(proc: subprocess.Popen[bytes], workspace_id: str, cg: CgroupManager) -> None:

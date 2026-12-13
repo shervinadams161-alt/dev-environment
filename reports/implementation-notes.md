@@ -369,3 +369,75 @@ test suite                  51 passed
 * **No RBAC.** One bearer token, all-or-nothing. Multi-tenant authorisation is future work.
 * `build_api()` sets `manager._proxy_url_for` directly. It is private-access wiring across a module
   boundary — real debt, recorded rather than hidden.
+
+---
+
+## N-15 — CRITICAL: resource limits were never enforced (2026-12-13)
+
+This is the most consequential defect found in the whole build, and it was invisible from every angle
+except actually allocating memory inside a workspace. **Every earlier claim that "cgroup limits are
+enforced" was wrong.**
+
+### Symptom
+
+A workspace created with `--memory-mb 256` happily allocated **400 MB**:
+
+```
+workspace: ws-… memory_mb=256
+memory.max: 268435456            # the limit WAS configured
+inside: cgroup: 0::/user         # …but the payload was not in that cgroup
+alloc test: ALLOCATED 400MB - limit NOT enforced
+peak: 0                          # the workspace cgroup had never held a process
+```
+
+### Cause — two independent bugs stacked
+
+**1. The wrong process was attached.** The control plane spawned
+`sudo unshare --pid --fork …` and then wrote `proc.pid` to `cgroup.procs`. With `--fork`, the entry
+script becomes PID 1 of a *new PID namespace* while `proc.pid` is the `sudo`/`unshare` wrapper. Writing
+the wrapper's pid **succeeded**, the wrapper exited immediately, and the payload — the only process that
+mattered — stayed in the default cgroup. The attach was guarded by `except SandboxError: log.warning`,
+so a silent success on the wrong pid looked identical to success.
+
+**2. The cgroup was not reachable from inside the sandbox.** Even attaching the right pid needs a path.
+The sandbox mounts a synthetic `/proc`, `/tmp`, `/run` and a few read-only system trees — **`/sys` is
+never mounted**, by design, so the payload cannot read host hardware or device information. The entry
+script therefore could not see `/sys/fs/cgroup` at all. The first fix attempt failed exactly here, and
+the failure was only visible because the script was made to *report* it:
+`SELF-WARNING: could not join cgroup; resource limits will NOT apply`.
+
+### Fix
+
+* The entry script writes **its own `$$`** to `cgroup.procs`. It runs as root before `setpriv` drops
+  privileges, inside the PID namespace, so `$$` is the process that actually becomes the payload.
+* The runner publishes **only that workspace's cgroup directory** (`self-<id>`) as a bind mount at
+  `<root>/self-cgroup`, read-write, after `cg.create()` and before spawning. `/sys` stays unmounted, so
+  the payload sees one kernel-created leaf and nothing above it — no sibling workspace's cgroup, no host
+  devices.
+* `shift 11` → `shift 12` in the entry script: adding the cgroup argument left the script shifting one
+  short, so every payload received the cgroup path as its command name
+  (`FileNotFoundError: '/sys/fs/cgroup/…'`). The Landlock helper's traceback is what pointed at it.
+* Failure to bind is now a logged `cgroup.bind_failed` warning naming the consequence — *"resource
+  limits will NOT be enforced"* — instead of a silent no-op.
+
+### Verification after the fix
+
+```
+cgroup dir arg: /sys/fs/cgroup/self-ws-rr0k2nvwmajc   exists on host: True
+inside:         0::/self-ws-rr0k2nvwmajc               # the payload is in its own cgroup
+host mount:     cgroup2 on …/root/self-cgroup type cgroup2 (rw,…)
+100MB -> exit=0    oom=False   "ok 100MB"
+400MB -> killed    oom=True    (memory.events: oom_kill 4, max 70)
+memory.peak:    268435456                              # hit the 256 MiB limit exactly
+```
+
+### Why this matters
+
+The whole isolation story rests on the cgroup. A workspace that can allocate unbounded memory on a
+3.85 GiB host with **no swap** does not just fail to isolate — it takes the control plane down with it,
+which is a denial of service an agent can trigger by accident. Every "verified" line about resource
+limits in earlier reports has been corrected in `reports/progress.md`.
+
+**Lesson recorded for the next phase:** "the limit is configured" and "the limit is enforced" are
+different claims, and only allocating past the limit distinguishes them. Configuration was never the
+hard part.

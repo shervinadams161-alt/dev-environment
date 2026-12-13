@@ -283,7 +283,7 @@ ENTRY_TEMPLATE = r"""#!/bin/sh
 #   1  payload uid            2  payload gid           3  sandbox root
 #   4  project host path      5  overlay upper dir     6  overlay work dir
 #   7  tmpfs MB               8  landlock (0|1)        9  landlock helper (path inside chroot)
-#   10 payload env file       11 payload cwd            12... command to execute
+#   10 payload env file       11 payload cwd            12 cgroup dir (or "-")  13... command
 #
 # Values are positional because `sudo` resets the environment.  The payload environment is sourced
 # inside the chroot after `env -i`, so the payload sees exactly what the control plane intended.
@@ -300,7 +300,10 @@ APPLY_LANDLOCK="${8:-1}"
 LANDLOCK_HELPER="${9:-/opt/self/landlock_apply.py}"
 ENV_SRC="${10:?missing payload env file}"
 PAYLOAD_CWD="${11:-/workspace}"
-shift 11
+CGROUP_DIR="${12:--}"
+# Must match the number of fixed arguments above (12), not 11: shifting one short left the cgroup path
+# as $1 and every payload received it as its command name.
+shift 12
 
 fail() { echo "self-sandbox: $*" >&2; exit 96; }
 
@@ -317,6 +320,13 @@ done
 
 # 3. Private /proc (control-plane PIDs invisible), bounded tmpfs for /tmp, /run and /dev/shm.
 mount -t proc proc "$R/proc" 2>/dev/null || fail "mount proc"
+
+# 3b. The workspace's own cgroup directory is bind-mounted into the sandbox root by the control plane
+#     before this script runs (see CgroupManager.prepare_mount).  It cannot be done here: this script is
+#     already inside a mount namespace where /sys is not mounted, so the host-side cgroup path does not
+#     exist.  /sys itself is deliberately never mounted, so the payload cannot read host device or
+#     hardware information and cannot see another workspace's cgroup.
+CGROUP_DIR=/self-cgroup
 mount -t tmpfs -o "size=${TMPFS_MB}m,nosuid,nodev" tmpfs "$R/tmp" || fail "mount /tmp"
 mount -t tmpfs -o "size=16m,nosuid,nodev,noexec" tmpfs "$R/run" 2>/dev/null || true
 
@@ -346,7 +356,26 @@ cp "$ENV_SRC" "$R/run/self-env" || fail "cannot stage payload environment"
 chown "$RUN_UID:$RUN_GID" "$R/run/self-env" 2>/dev/null || true
 chmod 600 "$R/run/self-env"
 
-# 8. Enter the sandbox: empty environment, optional Landlock, then drop privileges and exec.
+# 8. Join the workspace cgroup.
+#
+#    This has to happen *here*, not in the control plane.  `unshare --pid --fork` puts this script in a
+#    new PID namespace where it is PID 1, but the pid the control plane holds is the (already exited)
+#    `sudo`/`unshare` wrapper.  Attaching that pid silently succeeded and the memory/CPU limits applied
+#    to nothing at all.  Writing this shell's own pid to cgroup.procs from inside the namespace is the
+#    only reliable way to attach the process that actually runs the payload.
+#
+#  Do not gate on `-w`: this script runs as root (before `setpriv` drops privileges), so `test -w` is a
+#  misleading proxy — it is evaluated against the *current* uid's permissions and once reported "not
+#  writable" for a cgroup the shell could in fact write. Attempt the write and report the real outcome.
+if [ -f "$R$CGROUP_DIR/cgroup.procs" ]; then
+    if ! printf '%s' "$$" > "$R$CGROUP_DIR/cgroup.procs" 2>/dev/null; then
+        echo "SELF-WARNING: could not join cgroup; resource limits will NOT apply" >&2
+    fi
+else
+    echo "SELF-WARNING: no cgroup mounted at $CGROUP_DIR; resource limits will NOT apply" >&2
+fi
+
+# 9. Enter the sandbox: empty environment, optional Landlock, then drop privileges and exec.
 if [ "$APPLY_LANDLOCK" = "1" ] && [ -f "$R$LANDLOCK_HELPER" ]; then
     exec chroot "$R" /usr/bin/env -i /usr/bin/python3 "$LANDLOCK_HELPER" \
         --uid "$RUN_UID" --gid "$RUN_GID" --cwd "$PAYLOAD_CWD" -- "$@"
@@ -452,6 +481,10 @@ class NamespaceBackend:
             "/opt/self/landlock_apply.py",
             str(env_file),
             spec.cwd or "/workspace",
+            # The entry script attaches its own pid to this directory (see ENTRY_TEMPLATE step 8).
+            str(self.cgroups._path(workspace.id))  # noqa: SLF001 - backend owns its manager
+            if getattr(self, "cgroups", None) is not None
+            else "-",
         ]
         for arg in spec.argv:
             if not isinstance(arg, str):
