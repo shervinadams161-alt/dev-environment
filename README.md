@@ -38,7 +38,7 @@ cd dev-environment
 
 scripts/bootstrap.sh            # inspect the host, report what is and is not possible
 scripts/install.sh --dev        # create .venv, install test requirements
-scripts/run-tests.sh            # 75 tests: no root, no network
+scripts/run-tests.sh            # 132 tests: no root, no network
 scripts/run-tests.sh --all      # + 5 privileged integration tests (needs sudo)
 
 .venv/bin/self serve            # API on 8420, metrics on 9464, egress gateway on 8888
@@ -102,7 +102,28 @@ configs/              typed configuration + per-profile egress allowlists
 tests/                unit (no root) and integration (privileged, opt-in)
 reports/              audits, implementation notes, progress
 docs/                 architecture, API, operations
+scripts/              bootstrap (read-only inspection), install, test, recovery/
+.github/workflows/    validate, security, test
 ```
+
+---
+
+## Continuous integration
+
+Three workflows, ten jobs. **Every check was executed locally before being committed** — but they have
+never run on GitHub, because nothing has been pushed to the public repository yet. Stated plainly so the
+green badge is not assumed:
+
+| Workflow | Gates |
+|---|---|
+| `validate.yml` | every module compiles and imports, TOML parses, all required files present, **every path referenced in the docs actually exists**, shell scripts pass `sh -n`, no CRLF, no committed secrets or runtime state |
+| `security.yml` | high-confidence secret patterns across full history; **only one module may spawn `sudo`**; runtime dependency surface must stay empty; committed config must keep loopback bind and no `allow_all`; no private/link-local literals in the egress allowlist |
+| `test.yml` | unit tests on Python 3.11 and 3.12; privileged integration on a runner where cgroups are real, **failing if every privileged test skips**; config validation; every toolchain profile declares a `verify` command |
+
+The `security.yml` "only one module may spawn `sudo`" check is structural rather than a grep, because a
+grep for the word produced two false positives — a docstring and a deny-list that *forbids* `sudo`. It
+caught a real duplicate: the execution backend was hand-building `["sudo", "-n", "--"]` instead of using
+the audited chokepoint, silently skipping its availability precheck.
 
 ---
 

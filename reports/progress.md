@@ -257,7 +257,7 @@ Measured, not estimated:
 
 ```
 $ .venv/bin/python -m pytest tests -q
-75 passed, 5 skipped in 6.70s
+132 passed, 5 skipped in 6.94s
 
 $ SELF_TEST_PRIVILEGED=1 .venv/bin/python -m pytest tests/integration -q
 5 passed in 3.81s
@@ -267,8 +267,26 @@ $ SELF_TEST_PRIVILEGED=1 .venv/bin/python -m pytest tests/integration -q
 |---|---|---|
 | `tests/unit/test_api.py` | 35 | routing, auth, error mapping, **file-read path containment incl. symlink escape**, usage reporting |
 | `tests/unit/test_cli.py` | 14 | option hoisting, exit codes, argv splitting at `--` |
+| `tests/unit/test_core.py` | 38 | every capability probe is a total function that agrees with independent observation; config refuses unsafe defaults; `Settings` is immutable |
 | `tests/unit/test_monitoring.py` | 26 | Prometheus exposition validity, audit window arithmetic, log aggregation |
+| `tests/unit/test_storage.py` | 19 | schema, WAL, transaction rollback, per-thread connections, audit ordering/pruning, **corruption behaviour**, concurrent writers |
 | `tests/integration/test_resource_limits.py` | 5 | isolation, memory/pid limits applied, no host secret leakage, timeouts |
+
+### Two tests that were wrong, and what they taught
+
+Writing `test_core.py` and `test_storage.py` produced findings rather than just coverage:
+
+1. **A test that could not fail.** `test_public_bind_without_a_token_is_refused` passed while the guard
+   was deliberately disabled — my first mutation hit a different `raise ConfigError` in the same file.
+   The test was fine; the *verification method* was not. Re-targeting the mutation (`if False and not
+   loopback`) made the test fail as it should, which is the only evidence that a test has teeth. A test
+   is not proven until it has been seen to fail.
+2. **Corrupting the main SQLite file does not corrupt the database.** Writing 2 KB of garbage over
+   `self.db` left `integrity_check()` reporting `ok`, because the schema and committed pages live in the
+   `-wal` file and SQLite replays it. The test was rewritten to *document* WAL recovery (a real
+   operational fact: a truncated main file is often recoverable) and a second test proves the genuinely
+   unrecoverable case fails **loudly at open** with `StorageError`, rather than being treated as an empty
+   database — which would orphan every workspace while health checks stayed green.
 
 The 5 skipped-by-default tests are the ones that would have caught § N-15: they allocate past a cgroup
 limit, assert the payload is in its own cgroup, and assert no host secret leaks. They are skipped by
