@@ -1,0 +1,65 @@
+# SELF — primary configuration
+# Every value here has a typed default in infrastructure/core/config.py.
+# Environment overrides use the SELF_ prefix (see docs/operations.md).
+
+[defaults]
+environment_profile = "base"
+
+[paths]
+# Relative to the repository root; override the whole tree with SELF_STATE_DIR.
+# (Reserved: individual path overrides are intentionally not exposed, to keep containment simple.)
+
+[limits]
+# Default envelope for one workspace. Audited hardware: 2 vCPU / 3.8 GiB RAM / 20 GiB disk.
+memory_mb = 768            # cgroup memory.max for a default workspace
+cpu_quota = 1.0            # cgroup cpu.max as a multiple of one CPU
+pids_max = 256             # fork-bomb ceiling
+exec_timeout_s = 120       # wall-clock limit per command
+max_output_bytes = 1048576 # captured stdout/stderr cap per stream
+disk_quota_mb = 2048       # project tree quota (checked at creation and on demand)
+max_concurrent = 1         # 2 vCPU / 3.8 GiB host: one active workspace is the safe default
+tmpfs_mb = 64              # /tmp inside a workspace
+
+[api]
+bind = "127.0.0.1"         # set SELF_API_BIND=0.0.0.0 to serve the live-preview proxy
+port = 8420
+# token = "…"              # REQUIRED if bind is not loopback; prefer SELF_API_TOKEN
+max_body_bytes = 262144
+
+[network]
+enabled = true
+proxy_port = 8888
+dns_port = 5353
+subnet_base = "10.77.0.0/16"
+max_connections_per_workspace = 64
+connect_timeout_s = 10.0
+idle_timeout_s = 60.0
+# Egress beyond the allowlist is refused by design. Both flags require explicit opt-in
+# and are recorded in the audit log when used.
+allow_all = false
+allow_private_targets = false
+allowlist_file = "configs/egress-allowlist.toml"
+
+[runtime]
+backend = "auto"           # auto | namespace | local
+allow_unsafe_local = false
+workspace_uid = 1000       # never 0: workspace processes must not be root
+workspace_gid = 1000
+landlock = true
+seccomp = false            # enable after building infrastructure/security/seccomp
+keep_stopped_rootfs = false
+
+[observability]
+log_level = "INFO"
+log_json = true
+metrics_enabled = true
+audit_enabled = true
+log_max_bytes = 8388608
+log_backups = 5
+
+[storage]
+artifact_quota_mb = 5120
+snapshots_per_workspace = 10
+postgres_enabled = false   # PyPI `pgserver` wheel is present; enable per project
+redis_enabled = false      # PyPI `redislite` wheel is present; enable per project
+object_store = "local"     # local | s3 (s3 needs a reachable endpoint; none here)
