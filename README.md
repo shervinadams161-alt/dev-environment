@@ -108,6 +108,31 @@ scripts/              bootstrap (read-only inspection), install, test, recovery/
 
 ---
 
+## Reading this repository with an AI
+
+Everything below is public and needs no authentication. All four URLs were fetched successfully before
+being written down here.
+
+**Give an AI agent one link.** [`docs/REPOSITORY_MAP.md`](docs/REPOSITORY_MAP.md) is a generated index:
+every tracked file with its size and first line, grouped in the order an agent should read them. It
+starts with *"read the status ledger before the implementation"*, because a reader who starts with the
+code will conclude this project is more finished than it is.
+
+| Purpose | URL |
+|---|---|
+| Whole tree, one request (~215 KB) | `https://codeload.github.com/shervinadams161-alt/dev-environment/tar.gz/refs/heads/arena/beaa36f9-dev-environment` |
+| One file, raw | `https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<path>?ref=arena/beaa36f9-dev-environment` with header `Accept: application/vnd.github.raw` |
+| Directory listing | `https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<dir>?ref=arena/beaa36f9-dev-environment` |
+| Browse the branch | https://github.com/shervinadams161-alt/dev-environment/tree/arena/beaa36f9-dev-environment |
+
+Two practical notes: unauthenticated GitHub API calls are capped at **60 per hour per IP**, so prefer the
+tarball for a full read; and the branch name is used rather than `main` because `main` still holds the
+original one-line README until the pull request is merged.
+
+`scripts/repo-map.py` generates the map from `git ls-files`, and CI runs `--check` so it cannot drift.
+
+---
+
 ## Continuous integration
 
 Three workflows, nine jobs. Every check was executed locally before being committed, and the workflows

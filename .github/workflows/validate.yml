@@ -89,6 +89,11 @@ jobs:
           print("all documented paths resolve")
           PY
 
+      - name: Repository map is up to date
+        # docs/REPOSITORY_MAP.md is the single file an AI agent reads to find its way around. A stale
+        # map is worse than none: it points at files that moved and omits files that were added.
+        run: python scripts/repo-map.py --check
+
       - name: Shell scripts are syntactically valid
         run: |
           fail=0
