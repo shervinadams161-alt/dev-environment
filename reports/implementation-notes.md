@@ -147,3 +147,137 @@ gateway, everything else denied, gateway itself reachable, metadata/host service
   http://169.254.169.254/latest/meta-data/   DENIED 403 (denied network 169.254.0.0/16)
   http://10.0.0.1/                           DENIED 403 (denied network 10.0.0.0/8)
 ```
+
+---
+
+## N-12 — Browser automation: three bugs that only appeared under real use (2026-12-13)
+
+Component 6 (isolated browser) is verified working. Getting there required fixing problems that no
+amount of "did it install?" checking would have surfaced.
+
+### N-12.1 Artifact archiving silently did nothing
+
+**Symptom** `BrowserController.run()` returned `ok: true` and a screenshot path, but
+`var/artifacts/screenshots/` stayed empty. No error, no warning.
+**Cause** The browser reports paths *as the sandbox sees them* (`/workspace/artifacts/x.png`). The
+control plane then called `shutil.copyfile()` on that path **on the host**, where it does not exist —
+guarded by `if not path.exists(): return None`, which turned a bug into a silent no-op.
+**Fix** `_host_path()` maps `/workspace/...` onto `var/workspaces/<id>/project/...`, and archiving now
+falls back to the sandbox path only if the copy genuinely fails.
+**Guard** Verified by re-running a capture and confirming a file appears under `var/artifacts/`.
+
+### N-12.2 Chromium does not trust the provider's TLS interception
+
+**Symptom** `https://github.com` failed with `net::ERR_CERT_AUTHORITY_INVALID` while `curl`,
+`python` and `node` all reached the same URL successfully.
+**Cause** Every TLS connection here terminates at the provider egress proxy, which re-signs with
+`E2B Proxy CA`. That CA *is* in the merged bundle written into the sandbox
+(`/etc/ssl/certs/ca-certificates.crt`, 433 919 bytes, 285 certs, includes E2B). But Chromium reads
+neither `SSL_CERT_FILE` nor `NODE_EXTRA_CA_CERTS`, and its NSS trust store cannot be provisioned
+because no apt mirror is reachable.
+**Fix** An explicit, typed, logged opt-in: `browser.trust_intercepted_tls` (env
+`SELF_BROWSER_TRUST_INTERCEPTED_TLS`), default **false**, producing a `browser.tls_relaxed` warning
+event on every use. The relaxation applies only to the sandboxed browser process, which has no route
+except the allowlisting gateway. It is not applied globally and does not touch curl/python/node.
+**Rejected alternative** Setting `--ignore-certificate-errors` unconditionally. It would have "worked"
+and hidden the fact that verification was off.
+
+### N-12.3 What the provider blocks, and how it shows up
+
+`github.githubassets.com`, `avatars.githubusercontent.com`, `raw.githubusercontent.com` and
+`objects.githubusercontent.com` resolve and complete TCP, but their TLS handshake is reset:
+
+```
+$ curl -sS -o /dev/null -w '%{http_code}' https://github.githubassets.com/     -> 000
+$ curl -sS -o /dev/null -w '%{http_code}' https://github.com/                  -> 200
+```
+
+This happens **outside SELF's gateway too**, so it is a provider-side limitation, not a policy bug.
+Consequence: `github.com` loads and renders correctly but **unstyled**, because its CSS/fonts/images
+live on those hosts. Recorded in `configs/egress-allowlist.toml` under "verified BLOCKED" so the next
+person does not spend an afternoon debugging the allowlist.
+
+### Verified behaviour after N-12 (2026-12-13)
+
+```
+browser.provisioned      true   (@sparticuz/chromium 131.0.1 + playwright-core 1.49.1 via npm)
+data: page render        ok    341 ms
+https://github.com       ok    921–1037 ms   (unstyled: CDN hosts blocked by provider)
+https://pypi.org/...     ok    427–434 ms
+artifact archiving       ok    var/artifacts/screenshots/ws-…-screenshot-….png (70 KB, 141 KB)
+```
+
+---
+
+## N-13 — Monitoring: three bugs found by writing tests, not by writing code (2026-12-13)
+
+Component 7 (monitoring) is implemented as `infrastructure/monitoring/` with **zero new dependencies**:
+Prometheus text exposition, the OTel span data model and JSONL log aggregation are implemented
+against their published formats rather than by vendoring an SDK. Rationale: egress here only reaches
+PyPI/npm/GitHub, and a metrics endpoint must keep working when everything else is broken — which
+argues for the smallest possible surface.
+
+### N-13.1 The audit metric counted everything, forever
+
+**Symptom** None. The metric looked perfect and returned plausible numbers.
+**Cause** `collect_audit` used SQLite's `datetime('now', '-3600 seconds')`, which yields
+`2026-12-13 22:00:00` (space separator). Stored timestamps are ISO-8601 with a `T`
+(`2026-12-13T22:00:00.000Z`). Because `'T' (0x54) > ' ' (0x20)`, **every stored row sorted above the
+cutoff**, so the "events in the last hour" gauge was really "events, ever". An alert built on it
+could never fire and a dashboard would be quietly wrong.
+**Fix** The cutoff is computed in Python and formatted identically to the stored values.
+**Guard** `test_audit_metric_excludes_events_outside_the_window` inserts an event dated `2000-01-01`
+and asserts the gauge is `0`.
+
+### N-13.2 Metrics with no samples lost their TYPE line
+
+**Cause** `Metric.render()` appended HELP and TYPE, then `lines.pop()` when there were no samples —
+removing the **TYPE** line, not the HELP line.
+**Consequence** Empty metric families were emitted as HELP-only, which is invalid exposition text and
+breaks alerting rules that reference a metric before its first event.
+**Fix** HELP and TYPE are always emitted; only samples are conditional.
+**Guard** `test_metric_without_samples_still_declares_help_and_type`.
+
+### N-13.3 Log aggregation assumed a directory layout that does not exist
+
+**Cause** The aggregator looked for `var/logs/exec/*.log`. The executor actually writes
+`var/logs/<workspace-id>/ex-<exec-id>.log`. The aggregator therefore found **0 streams** while
+claiming success, and `summary()` reported `total_bytes: 0`.
+**Fix** `sources()` now discovers top-level control-plane streams *and* per-workspace `ex-*.log`
+files; `tail_exec()` and raw-output classification were updated to match.
+**Guard** The `tmp_logs` fixture reproduces the real on-disk layout, and the aggregation tests fail if
+the layout changes again.
+
+### Also found: the control plane had never written a log file
+
+`configure_logging()` existed with rotation and JSON formatting, but **nothing called it** — so
+`var/logs/self.log` did not exist in any prior phase. `monitoring.bootstrap_observability(settings)`
+now wires logging + spans from typed settings and is idempotent, so the API server and CLI can both
+call it without duplicating handlers. Verified by writing an event and reading it back through the
+aggregator.
+
+### Verified behaviour after N-13 (2026-12-13)
+
+```
+/metrics               200, 48 lines, 15 live cgroup series (memory.current/peak, cpu.stat)
+/-/healthy             200 "ok"
+/healthz               200 — 6/6 checks ok
+  database   ok 1 workspace(s)
+  disk       ok min free 18 165 MiB
+  cgroups    ok cpuset,cpu,io,memory,hugetlb,pids
+  gateway    ok listening on 10.77.0.5:8888
+  profiles   ok 13 profile(s)
+  browser    ok provisioned
+tracing                4 spans, correct parent/child nesting, W3C 32/16-hex ids
+log aggregation        147 streams discovered, newest-first search, level/workspace/event filters
+test suite             26 passed (0.7 s, no root, no network)
+```
+
+### Deliberate limitations (stated, not hidden)
+
+* Metrics are **recomputed from SQLite on each scrape** rather than kept in process memory. A gauge in
+  RAM resets on restart and lies after a crash; recomputing costs a few milliseconds and stays true.
+* No OTLP/gRPC exporter and no sampling: spans are local JSONL. `SpanExporter` is the seam where a
+  real collector would be plugged in without touching call sites.
+* `/metrics` is unauthenticated by design (a scraper holds no SELF token) and exposes only values
+  derivable from state already visible to the operator — no command output, environment or tokens.
