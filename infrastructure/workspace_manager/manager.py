@@ -567,9 +567,9 @@ Files written here survive `stop`/`start` and are included in snapshots.
     def _release_cgroup_mount(self, layout: Any) -> None:
         """Unmount every mount under the workspace root, so the cgroup can be removed.
 
-        The execution runner bind-mounts the workspace's cgroup leaf into the sandbox root at
+        The execution entry script bind-mounts the workspace's cgroup leaf into the sandbox root at
         ``root/self-cgroup`` so a process inside the namespace can add itself to its own cgroup (see
-        ``_bind_cgroup_into_root`` and § N-15 in ``reports/implementation-notes.md``). A cgroup that is
+        ``ENTRY_TEMPLATE`` step 3b and § N-15 in ``reports/implementation-notes.md``). A cgroup that is
         still bind-mounted **cannot be removed**: ``rmdir`` returns ``EBUSY``.
 
         Teardown of the rootfs already unmounts these, but ``remove()`` used to destroy the cgroup before

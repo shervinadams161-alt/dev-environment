@@ -283,7 +283,7 @@ ENTRY_TEMPLATE = r"""#!/bin/sh
 #   1  payload uid            2  payload gid           3  sandbox root
 #   4  project host path      5  overlay upper dir     6  overlay work dir
 #   7  tmpfs MB               8  landlock (0|1)        9  landlock helper (path inside chroot)
-#   10 payload env file       11 payload cwd            12 cgroup dir (or "-")  13... command
+#   10 payload env file       11 payload cwd            12 cgroup source dir (host) or "-"  13... command
 #
 # Values are positional because `sudo` resets the environment.  The payload environment is sourced
 # inside the chroot after `env -i`, so the payload sees exactly what the control plane intended.
@@ -300,7 +300,7 @@ APPLY_LANDLOCK="${8:-1}"
 LANDLOCK_HELPER="${9:-/opt/self/landlock_apply.py}"
 ENV_SRC="${10:?missing payload env file}"
 PAYLOAD_CWD="${11:-/workspace}"
-CGROUP_DIR="${12:--}"
+CGROUP_SRC="${12:--}"
 # Must match the number of fixed arguments above (12), not 11: shifting one short left the cgroup path
 # as $1 and every payload received it as its command name.
 shift 12
@@ -321,12 +321,12 @@ done
 # 3. Private /proc (control-plane PIDs invisible), bounded tmpfs for /tmp, /run and /dev/shm.
 mount -t proc proc "$R/proc" 2>/dev/null || fail "mount proc"
 
-# 3b. The workspace's own cgroup directory is bind-mounted into the sandbox root by the control plane
-#     before this script runs (see CgroupManager.prepare_mount).  It cannot be done here: this script is
-#     already inside a mount namespace where /sys is not mounted, so the host-side cgroup path does not
-#     exist.  /sys itself is deliberately never mounted, so the payload cannot read host device or
-#     hardware information and cannot see another workspace's cgroup.
-CGROUP_DIR=/self-cgroup
+# 3b. The workspace's own cgroup directory is bind-mounted at $R/self-cgroup by the control plane
+#     (runner.py, with private propagation against the host's shared mount group) before this script
+#     runs; step 8 attaches the payload to it.  It cannot be done here in the `ip netns exec` case:
+#     that command replaces /sys with a fresh sysfs, so the cgroup source path does not exist in this
+#     namespace.  /sys itself is deliberately never mounted into the chroot, so the payload cannot
+#     read host device or hardware information and cannot see another workspace's cgroup.
 mount -t tmpfs -o "size=${TMPFS_MB}m,nosuid,nodev" tmpfs "$R/tmp" || fail "mount /tmp"
 mount -t tmpfs -o "size=16m,nosuid,nodev,noexec" tmpfs "$R/run" 2>/dev/null || true
 
@@ -364,15 +364,25 @@ chmod 600 "$R/run/self-env"
 #    to nothing at all.  Writing this shell's own pid to cgroup.procs from inside the namespace is the
 #    only reliable way to attach the process that actually runs the payload.
 #
-#  Do not gate on `-w`: this script runs as root (before `setpriv` drops privileges), so `test -w` is a
-#  misleading proxy — it is evaluated against the *current* uid's permissions and once reported "not
-#  writable" for a cgroup the shell could in fact write. Attempt the write and report the real outcome.
-if [ -f "$R$CGROUP_DIR/cgroup.procs" ]; then
-    if ! printf '%s' "$$" > "$R$CGROUP_DIR/cgroup.procs" 2>/dev/null; then
+#  The cgroup leaf is bind-mounted at $R/self-cgroup by the control plane (runner.py
+#  _bind_cgroup_into_root, with private propagation) before this script runs.  It cannot be mounted
+#  from inside this script: a bind of a subtree of the (shared) cgroup2 mount joins the host's mount
+#  peer group and every per-exec bind propagates and multiplies there (S-16).  It also cannot be
+#  mounted when `ip netns exec` is in the pipeline at all: that command replaces /sys with a fresh
+#  sysfs, so the cgroup source path does not exist there.  When /sys does survive (no netns), the
+#  source path is used directly — no mount needed.  The write is attempted unconditionally: this
+#  script runs as root (before `setpriv` drops privileges).  Do not gate on `-w`: `test -w` is
+#  evaluated against the *current* uid and is a misleading proxy.
+if [ -f "$R/self-cgroup/cgroup.procs" ]; then
+    if ! printf '%s' "$$" > "$R/self-cgroup/cgroup.procs" 2>/dev/null; then
+        echo "SELF-WARNING: could not join cgroup; resource limits will NOT apply" >&2
+    fi
+elif [ "$CGROUP_SRC" != "-" ] && [ -f "$CGROUP_SRC/cgroup.procs" ]; then
+    if ! printf '%s' "$$" > "$CGROUP_SRC/cgroup.procs" 2>/dev/null; then
         echo "SELF-WARNING: could not join cgroup; resource limits will NOT apply" >&2
     fi
 else
-    echo "SELF-WARNING: no cgroup mounted at $CGROUP_DIR; resource limits will NOT apply" >&2
+    echo "SELF-WARNING: no cgroup for this workspace; resource limits will NOT apply" >&2
 fi
 
 # 9. Enter the sandbox: empty environment, optional Landlock, then drop privileges and exec.
@@ -461,8 +471,17 @@ class NamespaceBackend:
         # mount/PID/UTS/IPC view.  `--fork` makes the entry script PID 1 of the new PID namespace.
         unshare = [
             "unshare", "--mount", "--pid", "--fork", "--uts", "--ipc",
-            "--propagation", "private", "--",
+            "--propagation", "private",
         ]
+        if not netns:
+            # No workspace network namespace means *no network at all*: `--net` creates a fresh,
+            # empty network namespace (loopback down) instead of silently keeping the host's.  The
+            # old behaviour — omitting the network namespace entirely — ran the payload in the HOST
+            # network namespace, where `use_network: false` gave *full* host internet access and
+            # reachability of every host-local service, i.e. disabling network isolation bypassed
+            # the egress allowlist (reports/security-hardening-report.md S-1).  Fail closed.
+            unshare.append("--net")
+        unshare.append("--")
         # Privilege escalation lives in exactly one place (core.environment); building the prefix by
         # hand here would duplicate that knowledge and skip its sudo availability precheck.
         from ..core.environment import privilege_prefix

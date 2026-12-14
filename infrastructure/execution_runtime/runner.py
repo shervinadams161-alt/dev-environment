@@ -120,15 +120,27 @@ def run_sandboxed(
     # 1b. Publish the workspace's own cgroup inside the sandbox root, read-write, so the entry script
     #     can add itself to it.  This must happen *after* create() (the directory has to exist) and
     #     *before* spawning (the mount is on the root the child is chrooted into).  Only a single
-    #     kernel-created leaf directory is exposed; /sys is never mounted, so the payload cannot read
-    #     host hardware information or any sibling workspace's cgroup.
+    #     kernel-created leaf directory is exposed; /sys is never mounted into the chroot, so the
+    #     payload cannot read host hardware information or any sibling workspace's cgroup.  (The bind
+    #     cannot be done inside the entry script: `ip netns exec` replaces /sys with a fresh sysfs, so
+    #     the cgroup source path does not exist in that namespace.)
+    #
+    #     The bind is immediately made private.  The host mount tree is a shared peer group, and a
+    #     plain `mount --bind` of a shared subtree propagates through the group and multiplies:
+    #     thousands of stacked copies accumulated at both the source and the target until the mount
+    #     table filled up, every mount syscall took tens of seconds (exec latency degraded 220 ms ->
+    #     95 s), and later binds failed with "resource limits will NOT be enforced"
+    #     (reports/security-hardening-report.md S-16).  `mount --make-private` on the new bind stops
+    #     the propagation.  Verified after the fix: 20 consecutive execs leave the host mount count
+    #     unchanged and each exec stays ~200 ms.
     try:
         _bind_cgroup_into_root(cg, workspace)
-    except Exception as exc:  # pragma: no cover - degrades to "limits not enforced", loudly
-        log.warning(
-            "could not publish cgroup into sandbox; resource limits will NOT be enforced",
-            extra={"event": "cgroup.bind_failed", "workspace": workspace.id, "error": str(exc)},
-        )
+    except Exception as exc:
+        # Fail loudly: an execution without enforced limits is not a sandboxed execution.
+        raise SandboxError(
+            "cannot publish cgroup into sandbox; refusing to execute without resource limits",
+            error=str(exc),
+        ) from exc
 
     # 2. environment + argv
     child_env = sandbox_environment(
@@ -268,8 +280,25 @@ def run_sandboxed(
     return result
 
 
+def _cgroup_mounted(target: Path) -> bool:
+    """True when ``target`` already carries a mount (any source)."""
+    try:
+        for line in Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) > 1 and parts[1] == str(target):
+                return True
+    except OSError:  # pragma: no cover
+        pass
+    return False
+
+
 def _bind_cgroup_into_root(cg: Any, workspace: Any) -> None:
-    """Bind ``<cgroup>/self-<id>`` to ``<root>/self-cgroup`` for the sandbox's lifetime."""
+    """Bind ``<cgroup>/self-<id>`` to ``<root>/self-cgroup`` for the sandbox's lifetime.
+
+    The bind is made **private** immediately after it is created: the host mount tree is a shared
+    peer group, and leaving the bind shared lets every later bind propagate and multiply through the
+    group (S-16).  Idempotent: an existing mount is left alone instead of stacked.
+    """
     from ..core.environment import run_privileged
 
     layout = getattr(workspace, "layout", None)
@@ -279,10 +308,24 @@ def _bind_cgroup_into_root(cg: Any, workspace: Any) -> None:
     source = cg._path(workspace.id)  # noqa: SLF001 - the runner owns the manager
     target = Path(root) / "self-cgroup"
     run_privileged(["mkdir", "-p", str(target)], timeout=10)
+    if _cgroup_mounted(target):
+        return
     code, out = run_privileged(["mount", "--bind", str(source), str(target)], timeout=10)
     if code != 0:
         raise SandboxError("cgroup bind mount failed", output=(out or "").strip()[:200])
+    # Stop mount propagation before anything else can stack on this mount (S-16 fix).
+    code, out = run_privileged(["mount", "--make-private", str(target)], timeout=10)
+    if code != 0:
+        raise SandboxError("cgroup mount privatisation failed", output=(out or "").strip()[:200])
     run_privileged(["mount", "-o", "remount,bind,rw", str(target)], timeout=10)
+    # A bind of a subtree of the shared cgroup2 mount can propagate copies *onto the source
+    # directory itself* before it is privatised.  Remove any such copies: `umount` on a plain
+    # directory fails immediately, and can only ever detach mounts stacked at that one path —
+    # never the cgroup2 root mount above it.
+    for _ in range(64):
+        code, _ = run_privileged(["umount", "-l", str(source)], timeout=10)
+        if code != 0:
+            break
     log.info(
         "cgroup published into sandbox",
         extra={"event": "cgroup.bound", "workspace": workspace.id, "path": str(target)},
