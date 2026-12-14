@@ -45,7 +45,7 @@ full read; it is a single request.
 
 ## Contents
 
-**111 tracked files.** Sized so you can plan a read without fetching them.
+**112 tracked files.** Sized so you can plan a read without fetching them.
 
 Sizes and first lines come from the Git index and from a bounded read of each file, so they
 cannot drift from the tree. Symbolic links are reported as links and their targets are never
@@ -75,8 +75,8 @@ opened.
 | `reports/implementation-roadmap.md` | 11 KB | The roadmap is deliberately reorganised around the audit findings rather than the brief's ordering, because |
 | `reports/network-audit.md` | 10 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 | `reports/progress.md` | 23 KB | inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is |
-| `reports/repository-map-audit.md` | 8 KB | `reports/progress.md`, `docs/*.md`, `SECURITY.md`, `CHANGELOG.md`, and `.github/workflows/`. |
-| `reports/repository-map-fix-report.md` | 15 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
+| `reports/repository-map-audit.md` | 9 KB | > ## ⚠️ HISTORICAL RECORD — ALL FINDINGS BELOW ARE FIXED |
+| `reports/repository-map-fix-report.md` | 17 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
 | `reports/security-audit.md` | 9 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 
 ### Documentation
@@ -232,6 +232,7 @@ opened.
 | `infrastructure/browser/driver.mjs` | 6 KB | import { createRequire } from 'node:module'; |
 | `infrastructure/browser/driver.py` | 12 KB | Browser automation through the workspace sandbox. |
 | `infrastructure/browser/provision.py` | 10 KB | Chromium provisioning without apt or the Playwright CDN. |
+| `reports/publication-verification.md` | 8 KB | This document exists because a review asserted that the published branch still contained the old |
 | `requirements-browser.txt` | 637 B | @sparticuz/chromium@131.0.1 |
 | `requirements-dev.txt` | 502 B | pytest==9.2.0 |
 | `requirements.txt` | 614 B |  |

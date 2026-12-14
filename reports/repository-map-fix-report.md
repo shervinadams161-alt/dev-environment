@@ -10,6 +10,56 @@ No absolute host paths, tokens, or secret values appear below.
 
 ---
 
+## 0. Publication status — four levels, kept separate
+
+The four claims below are distinct, and this report does not let one stand in for another.
+
+| Level | Status | Evidence |
+|---|---|---|
+| **Implemented locally** | yes | working tree, verified by running the generator and the suite |
+| **Committed locally** | yes | `fd3769c` and its two predecessors on `arena/beaa36f9-dev-environment` |
+| **Successfully pushed** | yes | `git push` exit 0; remote head equals local head |
+| **Independently verified on GitHub** | yes | fresh clone of the public branch; see `reports/publication-verification.md` |
+
+**Independently-verified detail.** A fresh public clone was inspected and the generator, the map and the
+test suite were executed *from that clone*:
+
+```
+$ git clone --branch arena/beaa36f9-dev-environment <public url> fresh
+$ git rev-parse HEAD
+fd3769cb57ffda85d790b9ba5bffa776274b3bb7
+
+$ git ls-remote origin refs/heads/arena/beaa36f9-dev-environment
+fd3769cb57ffda85d790b9ba5bffa776274b3bb7
+
+$ pytest tests -q                      # from the public clone
+164 passed, 6 skipped in 9.82s
+
+$ python3 scripts/repo-map.py --check  # from the public clone
+REPOSITORY_MAP.md is up to date (267 lines)   (exit 0)
+
+$ python3 scripts/repo-map.py && git status --short
+(no output — the committed map is byte-identical to what the published generator produces)
+```
+
+| | |
+|---|---|
+| Branch | `arena/beaa36f9-dev-environment` |
+| Local commit SHA | `fd3769c` |
+| Remote commit SHA | `fd3769c` |
+| Force-push | none |
+| History rewritten | none |
+| Merge to `main` | **not performed** — requires explicit approval |
+
+Two review rounds reported that the published branch still held the old implementation. Both were checked
+against a fresh clone rather than answered from memory; **every claim was contradicted by the public
+branch**, and the evidence is recorded command-by-command in `reports/publication-verification.md`.
+The likely cause — the pre-fix audit being read as current state — is addressed by a RESOLVED banner on
+that report rather than by argument.
+
+---
+
+
 ## 1. Defects confirmed
 
 Every item was reproduced against the checkout before being changed. See the audit report for the

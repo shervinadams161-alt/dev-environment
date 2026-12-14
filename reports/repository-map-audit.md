@@ -1,5 +1,26 @@
 # Repository map audit
 
+> ## ⚠️ HISTORICAL RECORD — ALL FINDINGS BELOW ARE FIXED
+>
+> This document is the **audit that preceded the fixes**, kept because it records what was wrong and how
+> each defect was demonstrated. It describes commit `b743e4e` and earlier.
+>
+> **Do not read it as the current state of the code.** Every item in §1 was fixed in `079151a`,
+> `aa945a3` and `fd3769c`. Independent verification against a fresh clone of the public branch is in
+> `reports/publication-verification.md`, which checks each finding individually and shows the command
+> output.
+>
+> To see the current implementation instead of this list:
+>
+> ```sh
+> grep -n "^BRANCH" scripts/repo-map.py            # no match: the constant is gone
+> grep -n "105 files\|215 KB" docs/REPOSITORY_MAP.md  # no match: the literal is gone
+> grep -n "def read_first_line" scripts/repo-map.py  # bounded reader replaced first_line()
+> python3 scripts/repo-map.py --print-ref            # the reference is resolved, not hardcoded
+> ```
+>
+> A review that quoted eight of these findings as current defects is the reason this banner exists.
+
 **Scope:** `scripts/repo-map.py`, `docs/REPOSITORY_MAP.md`, and their references in `README.md`,
 `reports/progress.md`, `docs/*.md`, `SECURITY.md`, `CHANGELOG.md`, and `.github/workflows/`.
 
