@@ -239,7 +239,7 @@ opened.
 | `reports/integration-test-report.md` | 6 KB | instance (or the manager directly where noted), on the audit host.  Workspace ids, snapshot ids |
 | `reports/performance-baseline.md` | 4 KB | in this engagement; nothing is extrapolated or estimated.  Where a metric was not measured it says |
 | `reports/production-readiness-baseline.md` | 7 KB | does* versus what its documentation *claims*, before any hardening work. |
-| `reports/production-readiness-report.md` | 7 KB | [`production-readiness-baseline.md`](production-readiness-baseline.md) · |
+| `reports/production-readiness-report.md` | 8 KB | [`production-readiness-baseline.md`](production-readiness-baseline.md) · |
 | `reports/publication-verification.md` | 8 KB | This document exists because a review asserted that the published branch still contained the old |
 | `reports/security-hardening-report.md` | 14 KB | Method: white-box review of every isolation layer plus black-box reproduction against a live |
 | `requirements-browser.txt` | 637 B | @sparticuz/chromium@131.0.1 |
