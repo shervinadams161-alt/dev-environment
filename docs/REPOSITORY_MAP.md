@@ -45,7 +45,7 @@ full read; it is a single request.
 
 ## Contents
 
-**121 tracked files.** Sized so you can plan a read without fetching them.
+**122 tracked files.** Sized so you can plan a read without fetching them.
 
 Sizes and first lines come from the Git index and from a bounded read of each file, so they
 cannot drift from the tree. Symbolic links are reported as links and their targets are never
@@ -236,6 +236,7 @@ opened.
 | `infrastructure/browser/driver.mjs` | 6 KB | import { createRequire } from 'node:module'; |
 | `infrastructure/browser/driver.py` | 12 KB | Browser automation through the workspace sandbox. |
 | `infrastructure/browser/provision.py` | 10 KB | Chromium provisioning without apt or the Playwright CDN. |
+| `reports/documentation-consistency-report.md` | 13 KB | implementation head `4541594`) |
 | `reports/integration-test-report.md` | 6 KB | instance (or the manager directly where noted), on the audit host.  Workspace ids, snapshot ids |
 | `reports/performance-baseline.md` | 4 KB | in this engagement; nothing is extrapolated or estimated.  Where a metric was not measured it says |
 | `reports/production-readiness-baseline.md` | 7 KB | does* versus what its documentation *claims*, before any hardening work. |

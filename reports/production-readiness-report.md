@@ -106,7 +106,8 @@ Documentation drift that made the docs unusable as evidence has been corrected.
 | `da17f4c` | REPOSITORY_MAP.md regenerated (CI gate) |
 | `28ae132` | CI-evidence rows updated in this report (staled the map again) |
 | `4541594` | REPOSITORY_MAP.md regenerated — final implementation head, 10/10 CI |
-| (this commit) | documentation-consistency pass — `reports/documentation-consistency-report.md` |
+| `4045ed3` | documentation-consistency pass — `reports/documentation-consistency-report.md` |
+| (this follow-up) | REPOSITORY_MAP.md regenerated with the new report tracked (CI map gate; see consistency report #15) |
 
 No force-pushes; all work is on the session branch `arena/15fd8d59-dev-environment`; `main` was
 never modified without approval.

@@ -51,6 +51,7 @@ and all 14 files in `reports/` (`progress.md`, `production-readiness-report.md`,
 | 12 | `docs/REPOSITORY_MAP.md` (generated) embedded sibling-doc links that resolve from `reports/` but **break when rendered from `docs/`** — found by a full link scan | `production-readiness-report.md` companion-links block | Source links rewritten to `../reports/<name>` targets, which resolve from **both** locations; the generator was left untouched and the map regenerated |
 | 13 | Draft wording "8 collected" (privileged) would match the doc-number checker's `(\d+) collected` pattern and be misread as a claim of 8 unit tests — caught by the checker itself during this pass | `reports/progress.md` | Reworded ("all 8 are skipped without …"); checker back to 6 claims verified. Recorded because it shows the checker working against its own repo's docs |
 | 14 | Draft progress verdict said "11 of 12 criteria" — contradicted by the scorecard's 12×VERIFIED | `reports/progress.md` | Corrected to 12/12 VERIFIED with verdict READY WITH MINOR LIMITATIONS; the limitations are the §5 caveats, not unmet criteria |
+| 15 | First push of this pass (`4045ed3`) **failed CI's map gate**: the generator lists files via `git ls-files`, and the new report was regenerated *before* `git add`, so the local map self-consistently omitted the 122nd file while CI (where it is tracked) rendered 122 rows — caught by `repo-map.py --check`, not by the local run | `docs/REPOSITORY_MAP.md` | Map regenerated **after** the file was tracked (278 lines, 122 files); process rule recorded: regenerate only with every new file staged. The CI gate working as intended — a third recorded instance of the same class on this branch |
 
 ## 3. Test-count reconciliation (canonical values)
 
@@ -69,7 +70,7 @@ and all 14 files in `reports/` (`progress.md`, `production-readiness-report.md`,
 | Reference | Status | Note |
 |---|---|---|
 | `d809f90` (base) | VERIFIED | still the merge-base of the session branch |
-| `e9a07a8`, `c15587a`, `59163af`, `8381dcb`, `da17f4c`, `28ae132`, `4541594` | VERIFIED | `git log` + remote head `4541594584b46ff917436078512a4fba5f4c303d` |
+| `e9a07a8`, `c15587a`, `59163af`, `8381dcb`, `da17f4c`, `28ae132`, `4541594`, `4045ed3` | VERIFIED | `git log` + remote head; `4045ed3` is the documentation-consistency pass (follow-up commit refreshes the generated map with the new report tracked) |
 | `a12a566` | FAILED as a reference | amended away pre-push; corrected everywhere to `59163af` |
 | `fd3769c`, `aa945a3` | historical (VERIFIED as history) | `arena/beaa36f9` era; kept in labeled historical reports |
 | Branch `arena/15fd8d59-dev-environment` | VERIFIED | current session branch in all live documents |
@@ -101,7 +102,7 @@ containerization only); rate-limit counters ride on usage events (no dedicated m
 | `SELF_TEST_PRIVILEGED=1 .venv/bin/python -m pytest tests/integration -q` | **8 passed in 8.75s** |
 | `.venv/bin/python -m pytest tests/integration -q` (no flag) | **8 skipped in 0.01s** (documented, not faked) |
 | `python3 scripts/check-doc-numbers.py` | `OK  6 claims verified (19 routes [18 under /v1], 187 collected tests)`, exit 0 |
-| `python3 scripts/repo-map.py` then `--check` | `wrote docs/REPOSITORY_MAP.md (277 lines)`; `REPOSITORY_MAP.md is up to date (277 lines)` |
+| `python3 scripts/repo-map.py` then `--check` | regenerated (278 lines, 122 tracked files) and `REPOSITORY_MAP.md is up to date (278 lines)`; the first attempt at `4045ed3` rendered 121 rows because the new report was untracked at generation time — see #15 |
 | validate.yml "Every documented path exists" step (exact script) | `all documented paths resolve` |
 | validate.yml "Documented numbers match" step | = check-doc-numbers above, exit 0 |
 | `sh -n scripts/*.sh` | OK ×4 (`bootstrap.sh`, `cleanup-mounts.sh`, `install.sh`, `run-tests.sh`) |
