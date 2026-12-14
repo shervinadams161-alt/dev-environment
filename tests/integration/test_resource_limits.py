@@ -31,7 +31,9 @@ def workspace(settings):
     from infrastructure.workspace_manager.models import WorkspaceSpec
 
     manager = WorkspaceManager(settings)
-    gateway = EgressGateway(bind="0.0.0.0", port=settings.network.proxy_port,
+    # Port 0 (ephemeral): these tests exercise cgroups and the sandbox, not egress, and a fixed
+    # port would collide with any running `self serve` gateway listener.
+    gateway = EgressGateway(bind="127.0.0.1", port=0,
                             policy_for=manager.policy_for)
     gateway.start()
     manager.attach_gateway(gateway)
@@ -149,7 +151,9 @@ def test_removal_leaves_no_cgroup_behind(settings) -> None:
     from infrastructure.workspace_manager.models import WorkspaceSpec
 
     manager = WorkspaceManager(settings)
-    gateway = EgressGateway(bind="0.0.0.0", port=settings.network.proxy_port,
+    # Port 0 (ephemeral): these tests exercise cgroups and the sandbox, not egress, and a fixed
+    # port would collide with any running `self serve` gateway listener.
+    gateway = EgressGateway(bind="127.0.0.1", port=0,
                             policy_for=manager.policy_for)
     gateway.start()
     manager.attach_gateway(gateway)

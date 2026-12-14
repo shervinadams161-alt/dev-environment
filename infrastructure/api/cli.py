@@ -213,9 +213,23 @@ def cmd_exec(args: argparse.Namespace) -> int:
 
 
 def cmd_browser(args: argparse.Namespace) -> int:
+    # `self browser install` provisions the in-workspace Chromium runtime (the message emitted by
+    # browser/provision.py when a workspace has no browser).  It is local, not an API call.
+    if args.target_url == "install":
+        from ..browser.provision import install as provision_install
+        from ..core.config import get_settings
+
+        settings = get_settings()
+        result = provision_install(settings.paths.images, force=bool(args.force))
+        print(json.dumps(result if isinstance(result, dict) else getattr(result, "__dict__", str(result)),
+                         indent=2, default=str))
+        return 0
+    if not args.workspace:
+        print("error: --workspace is required (except for `self browser install`)", file=sys.stderr)
+        return 2
     body: dict[str, Any] = {
         "workspace": args.workspace,
-        "url": args.url,
+        "url": args.target_url,
         "mode": args.mode,
         "full_page": args.full_page,
     }
@@ -334,11 +348,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     browser = subparsers.add_parser("browser", help="screenshot a URL from inside a workspace")
     common(browser)
-    browser.add_argument("--workspace", required=True)
-    browser.add_argument("url")
+    # `install` provisions the browser runtime locally; any other value is the URL to capture.
+    # dest is `target_url` so it cannot collide with common()'s `--url` (API base URL).
+    browser.add_argument("target_url", metavar="url|install")
+    browser.add_argument("--workspace", default=None)
     browser.add_argument("--mode", default="screenshot",
                          choices=["screenshot", "html", "console"])
     browser.add_argument("--full-page", action="store_true")
+    browser.add_argument("--force", action="store_true",
+                         help="with `install`: re-provision even if files exist")
     browser.set_defaults(func=cmd_browser)
 
     logs = subparsers.add_parser("logs", help="query aggregated logs")

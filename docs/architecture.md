@@ -36,7 +36,7 @@ cloud scheduling, paid services.
 │     toolchain profiles · package managers · browser automation · git          │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  D. DATA PLANE               infrastructure/storage                            │
-│     SQLite state/audit · artifact store · snapshots · PG/Redis/object/vector  │
+│     SQLite state/audit · artifact store · validated tar snapshots             │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  E. QUALITY & SECURITY       infrastructure/security, networking/policy       │
 │     Landlock · no_new_privs · egress policy · secret scrubbing · tests        │
@@ -67,10 +67,9 @@ Module map:
 | B | `execution_runtime/runner.py` | exec lifecycle, timeouts, bounded capture, audit |
 | C | `environments/*/profile.toml` | declarative toolchains + smoke tests |
 | C | `browser/provision.py`, `browser/driver.py` | Chromium provisioning (npm) + screenshot driver |
-| D | `storage/sqlite.py` | control-plane state, audit, execution history |
-| D | `storage/artifacts.py`, `snapshots.py`, `objects.py`, `vector.py` | artifact/snapshot/object/vector stores |
-| D | `storage/postgres.py`, `redis.py` | optional managed services (PyPI wheels) |
-| E | `security/landlock.py` | Landlock ruleset application |
+| D | `storage/sqlite.py` | control-plane state, audit, execution history (WAL mode) |
+| D | `workspace_manager/manager.py` (`_safe_extract`, `snapshot`/`restore`) | snapshot/restore as validated `tar.gz` + metadata; artifact files under `var/artifacts`, indexed in SQLite |
+| E | `security/landlock_helper.py` | Landlock ruleset application (standalone helper executed in the entry pipeline) |
 | E | `networking/netns.py`, `proxy.py`, `dns.py`, `policy.py` | isolation + egress control |
 | F | `monitoring/{metrics,tracing,logs,health,server}.py` | Prometheus exposition, OTel-model spans, log aggregation, capability health checks |
 
@@ -178,7 +177,7 @@ enforced by the supervisor, which kills the whole process group and the cgroup, 
 Every `execute()` writes one row: id, workspace, argv (redacted), cwd, start/end, duration, exit code,
 signal, timeout flag, stdout/stderr sizes, truncated flags, cgroup peak memory, backend, policy decision.
 Stdout/stderr are captured to bounded ring buffers (default 1 MiB each) and archived in
-`artifacts/logs/<workspace>/<exec-id>.log`.
+`var/logs/<workspace>/<exec-id>.log`.
 
 ---
 
@@ -242,7 +241,7 @@ every install is subject to the same limits and audit trail as any other command
 `@sparticuz/chromium@131.0.1` (npm, reachable) plus the `al2023` shared-library tarball it ships, then
 records a SHA-256 manifest. `browser/driver.py` runs a small Node ESM script **inside the workspace sandbox**
 (`playwright-core` + `chromium.executablePath()`), capturing a PNG screenshot, console messages, and page
-errors into `artifacts/screenshots` / `artifacts/logs`. Playwright’s own CDN is blocked here, which is why
+errors into `var/artifacts/screenshots` / `var/logs`. Playwright’s own CDN is blocked here, which is why
 the bundled Chromium is authoritative and Playwright acts only as the CDP client.
 
 ## 7. Data plane
