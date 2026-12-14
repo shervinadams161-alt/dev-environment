@@ -1,5 +1,10 @@
 # Repository map — fix report
 
+> **HISTORICAL RECORD (2026-12-14).** Describes the `arena/beaa36f9-dev-environment` era
+> (SHAs `fd3769c`/`aa945a3`, suite counts 132/160/164 as of those commits). Kept unchanged as audit
+> evidence. Current branch: `arena/15fd8d59-dev-environment`; current counts: 187 unit + 8 privileged
+> (`reports/documentation-consistency-report.md`).
+
 Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was
 changed, how it was verified, and what remains.
 

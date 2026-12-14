@@ -1,12 +1,12 @@
 # Production-readiness report — SELF dev-environment
 
-**Date:** 2026-12-14 · **Branch:** `arena/15fd8d59-dev-environment` (base `d809f90`, head `da17f4c`)
+**Date:** 2026-12-14 · **Branch:** `arena/15fd8d59-dev-environment` (base `d809f90`, head `4541594`)
 **Auditor role:** Principal Infra / AppSec / Kernel / DevOps / SRE / QA (Phase 2 engagement).
 **Companion documents:**
-[`production-readiness-baseline.md`](production-readiness-baseline.md) ·
-[`security-hardening-report.md`](security-hardening-report.md) ·
-[`performance-baseline.md`](performance-baseline.md) ·
-[`integration-test-report.md`](integration-test-report.md) ·
+[`production-readiness-baseline.md`](../reports/production-readiness-baseline.md) ·
+[`security-hardening-report.md`](../reports/security-hardening-report.md) ·
+[`performance-baseline.md`](../reports/performance-baseline.md) ·
+[`integration-test-report.md`](../reports/integration-test-report.md) ·
 [`../docs/agent-integration-contract.md`](../docs/agent-integration-contract.md) ·
 [`../docs/security-model.md`](../docs/security-model.md)
 
@@ -21,9 +21,11 @@ Status vocabulary: **VERIFIED** / **IMPLEMENTED** / **DOCUMENTED** / **BLOCKED**
 service for trusted-operator automation, with these documented caveats (§5).**  The core
 isolation and enforcement claims of the project are real — namespaces, cgroup enforcement,
 privilege drop, Landlock, allowlisted egress and snapshot/restore all reproduced on a live host —
-but the baseline tree contained thirteen security/reliability defects (one critical), every one of
-which is now fixed, tested and re-verified except the documented non-goals (in-workspace DNS,
-metrics bind).  Documentation drift that made the docs unusable as evidence has been corrected.
+but the baseline tree contained thirteen security/reliability defect entries (one critical, the
+S-16 mount storm), twelve of which are now fully fixed, tested and re-verified. The remaining
+entry (S-9, in-workspace DNS) is partially fixed — per-workspace `resolv.conf` wiring — with its
+DNS stub left as a documented non-goal, as is the Prometheus metrics bind (§5).
+Documentation drift that made the docs unusable as evidence has been corrected.
 
 ## 2. Acceptance criteria scorecard
 
@@ -68,7 +70,7 @@ metrics bind).  Documentation drift that made the docs unusable as evidence has 
 | privileged (`SELF_TEST_PRIVILEGED=1 pytest tests/integration`) | **8 passed** (6 resource-limit + 2 recovery) |
 | doc-number checker (`scripts/check-doc-numbers.py`) | OK (19 routes, 187 collected) |
 | integration scenarios A–E | all VERIFIED (see `integration-test-report.md`) |
-| CI (GitHub Actions) | **VERIFIED all-green on this branch** — PR #2 (`arena/15fd8d59-dev-environment` → `main`), runs 49273353804/49273353841/49273353848: `repository structure and config`, `dependency surface is intentional`, `privileged surface is documented`, `sandbox safety defaults`, `secret scanning`, `unit tests 3.11`, `unit tests 3.12`, `integration tests (privileged)`, `documented behaviours hold`, `formatting and hygiene` — **10/10 pass**. The first attempt on this branch failed `repository structure and config` (stale `REPOSITORY_MAP.md` after the new files); fixed and re-run — evidence is the second run set, not a claim |
+| CI (GitHub Actions) | **VERIFIED all-green on this branch** — PR #2 (`arena/15fd8d59-dev-environment` → `main`). The definitive evidence is the run set on the final implementation head `4541594`: runs 49273967490 (security), 49273967496 (validate), 49273967568 (test) — `repository structure and config`, `dependency surface is intentional`, `privileged surface is documented`, `sandbox safety defaults`, `secret scanning`, `unit tests 3.11`, `unit tests 3.12`, `integration tests (privileged)`, `documented behaviours hold`, `formatting and hygiene` — **10/10 pass**. Full chronology on the branch, all recorded: `8381dcb` → 1 fail (stale `REPOSITORY_MAP.md`, runs 49272980668/664/674); `da17f4c` → 10/10 pass (runs 49273353804/841/848); `28ae132` → 1 fail (`repository structure and config` again — any docs edit stales the generated map, runs 49273644389/424/482); `4541594` → 10/10 pass (the final set above) |
 
 ## 5. Unresolved risks and known limitations
 
@@ -99,9 +101,12 @@ metrics bind).  Documentation drift that made the docs unusable as evidence has 
 | `5cc2383` | (merge of `origin/arena/beaa36f9-dev-environment`, history preserved) |
 | `e9a07a8` | S-16 mount storm + S-1 offline netns |
 | `c15587a` | S-2/S-3/S-4/S-5/S-6/S-7/S-8/S-9/S-12/S-13/S-14/S-15 + runner stats attribution + 23 regression tests |
-| `a12a566` | security-model.md, recovery tests, doc drift, CLI browser fix |
+| `a12a566`→`59163af` | security-model.md, recovery tests, doc drift, CLI browser fix (commit was amended after local verification; `a12a566` never existed on the remote — the real SHA is `59163af`) |
 | `8381dcb` | the six deliverables |
 | `da17f4c` | REPOSITORY_MAP.md regenerated (CI gate) |
+| `28ae132` | CI-evidence rows updated in this report (staled the map again) |
+| `4541594` | REPOSITORY_MAP.md regenerated — final implementation head, 10/10 CI |
+| (this commit) | documentation-consistency pass — `reports/documentation-consistency-report.md` |
 
 No force-pushes; all work is on the session branch `arena/15fd8d59-dev-environment`; `main` was
 never modified without approval.

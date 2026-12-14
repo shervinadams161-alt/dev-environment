@@ -1,5 +1,11 @@
 # Publication verification — public branch independently inspected
 
+> **HISTORICAL RECORD (2026-12-14).** This verification ran against the earlier branch
+> `arena/beaa36f9-dev-environment` and the counts/SHAs below (164 passed / 6 skipped, `fd3769c`,
+> `aa945a3`) describe **that** tree exactly as it was. They are kept unchanged as audit evidence;
+> for the current branch (`arena/15fd8d59-dev-environment`) and current counts see
+> `reports/production-readiness-report.md` and `reports/documentation-consistency-report.md`.
+
 This document exists because a review asserted that the published branch still contained the old
 implementation. Rather than answer from memory, every claim was checked against a **fresh clone of the
 public repository**, and every command's output is recorded below.

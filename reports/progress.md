@@ -1,8 +1,14 @@
 # SELF — Progress Report
 
-**Status as of 2026-12-13.** This file is the running record of the autonomous
-inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is
-marked with how it was established:
+**Status as of 2026-12-14 — Phase 2 complete and reviewed.** This file is the running record of the
+autonomous inspect → analyse → plan → implement → test → fix → retest → document loop. The final
+state of the project is: 16 findings fixed or documented (S-1…S-16), 187 unit tests + 8 privileged
+integration tests green, and a production-readiness verdict of **READY WITH MINOR LIMITATIONS** with
+all 12 acceptance criteria VERIFIED (the limitations are documented caveats, not unmet criteria) —
+see
+[`reports/production-readiness-report.md`](production-readiness-report.md) and
+[`reports/documentation-consistency-report.md`](documentation-consistency-report.md). Every claim
+below is marked with how it was established:
 
 | Mark | Meaning |
 |---|---|
@@ -10,6 +16,13 @@ marked with how it was established:
 | **D** | Documented — written down deliberately, not independently executed |
 | **L** | Limitation — known and stated rather than hidden |
 | **B** | Blocked — cannot be done in this environment; reason recorded |
+
+From Phase 2 onward the full status vocabulary is used in words, and older rows keep the short
+marks above: **VERIFIED** (executed here with recorded evidence), **IMPLEMENTED** (code exists and
+passes its tests, but the specific end-to-end scenario was not executed), **DOCUMENTED** (written
+down deliberately, not independently executed), **NOT TESTED** (no evidence either way; explicitly
+recorded so a green run cannot imply it), **BLOCKED** (cannot be done in this environment; reason
+recorded), **FAILED** (executed and did not meet its criterion).
 
 Nothing in this report is copied from upstream projects' documentation. Where a design follows
 prior art (Firecracker/E2B, gVisor, `devcontainer.json`, OTel, Prometheus), the report says so and
@@ -253,7 +266,8 @@ All three were caught by *running the script and reading the output*, not by rev
 
 ## 3. Test suite
 
-Measured, not estimated:
+Measured, not estimated (numbers are as of this phase — 2026-12-13, before the security-fix batch;
+the current suites are **187 unit + 8 privileged**, measured again below and in the Phase 2 section):
 
 ```
 $ .venv/bin/python -m pytest tests -q
@@ -309,8 +323,11 @@ Writing `test_core.py` and `test_storage.py` produced findings rather than just 
    unrecoverable case fails **loudly at open** with `StorageError`, rather than being treated as an empty
    database — which would orphan every workspace while health checks stayed green.
 
-The 6 skipped-by-default tests are the ones that would have caught § N-15 and § N-16: they allocate past a cgroup
-limit, assert the payload is in its own cgroup, and assert no host secret leaks. They are skipped by
+The skipped-by-default tests are the privileged integration ones (6 at this phase; 8 as of Phase 2 —
+the original 6 resource-limit tests plus 2 recovery regressions). They are the ones that would have
+caught § N-15 and § N-16: they allocate past a cgroup
+limit, assert the payload is in its own cgroup, assert no host secret leaks, and now also reproduce
+the SIGKILL-recovery case (Scenario D). They are skipped by
 default only because they need root; **the skip reason says so**, so a green default run never implies
 root-level verification that did not happen.
 
@@ -348,7 +365,7 @@ Those seven rows are the difference between "implemented" and "verified".
 | Structured logging | JSONL with `event`, `workspace`, redaction; now actually wired (§ N-13) |
 | No duplicate logic | One egress policy object; one settings tree; one span exporter interface |
 | Minimal pinned deps | Runtime is **stdlib only**; browser runtime is the single exception and is pinned and hashed |
-| Automated tests | 187 collected + 8 privileged integration; privileged ones explicitly skipped rather than faked |
+| Automated tests | 187 collected unit tests pass (0 skipped) + 8 privileged integration tests — all 8 are skipped without `SELF_TEST_PRIVILEGED=1` and pass with it; privileged ones are explicitly skipped rather than faked |
 | Reproducible install | Venv-based; versions pinned in `requirements*.txt` (see §6) |
 | Back up before overwriting | `.bak` copies taken before editing existing configs |
 | Meaningful commits | One commit per component; each commit message states what was verified |
@@ -434,22 +451,49 @@ on, but *proof* of enforcement was missing for most of it.
 ## Phase 2 — production-readiness, security hardening & end-to-end validation (2026-12-14)
 
 Full engagement on this branch; deliverables are the six documents listed in
-`reports/production-readiness-report.md`.  Headline results (all **V**):
+`reports/production-readiness-report.md`.  Headline results, with the status vocabulary defined
+at the top of this file:
 
-* Baseline reproduced: 164 unit + 6 privileged tests green at `5cc2383`; every README capability
-  claim re-probed (see `reports/production-readiness-baseline.md`).
-* 13 defects found and 12 fixed + re-verified in this pass (S-1…S-16 minus the documented
-  non-goals): critical **S-16** (mount-propagation storm: 2^14 stacked cgroup2 mounts, exec
+* **VERIFIED** — Baseline reproduced: 164 unit + 6 privileged tests green at `5cc2383`; every
+  README capability claim re-probed (see `reports/production-readiness-baseline.md`).  These are
+  baseline-era counts, kept as audit evidence; the current suites are below.
+* **VERIFIED** — 16 findings (S-1…S-16) catalogued in 13 defect entries (S-3/S-11 share one; S-7 browser
+  sandboxing is a documented non-goal; S-10 was a dead-code cleanup): 12 entries fixed and
+  re-verified in this pass — critical **S-16** (mount-propagation storm: 2^14 stacked cgroup2
+  mounts, exec
   220 ms → 95 s, limits silently unenforced) and high **S-1** (offline exec in the host netns)
-  lead the list.  Fix verification for each: `reports/security-hardening-report.md`.
-* Post-fix suites: **187 unit + 8 privileged** green (`scripts/check-doc-numbers.py` OK).
-* Scenarios A–E all VERIFIED on the post-fix tree (`reports/integration-test-report.md`).
-* Performance recorded with no invented numbers (`reports/performance-baseline.md`): API 1.5 ms
-  median, exec 203 ms median (n=20), create 637 ms, OOM enforced at 128 MiB; browser cold start
-  and >1 concurrency explicitly NOT MEASURED.
-* `docs/security-model.md` created (it was referenced but missing) and every doc-drift item fixed.
-* `docs/agent-integration-contract.md` is the stable v1 contract; MCP evaluated and kept as an
-  optional adapter, HTTP is the primitive.
+  lead the list — and S-9 partially fixed (per-workspace `resolv.conf` wiring) with the
+  in-workspace DNS stub a documented non-goal.  Fix verification for each: `reports/security-hardening-report.md`.
+* **VERIFIED** — Post-fix suites: **187 unit (0 skipped) + 8 privileged** green
+  (`scripts/check-doc-numbers.py` OK; privileged run requires `SELF_TEST_PRIVILEGED=1`).
+* **VERIFIED** — Scenarios A–E all VERIFIED on the post-fix tree (`reports/integration-test-report.md`).
+* **VERIFIED** — Performance recorded with no invented numbers (`reports/performance-baseline.md`):
+  API 1.5 ms median, exec 203 ms median (n=20), create 637 ms, OOM enforced at 128 MiB.
+* **NOT TESTED** (explicitly, not silently) — browser cold start and multi-workspace capacity
+  (lifecycle `max_concurrent=1`), log rotation and egress throughput: no benchmark executed.
+* **DOCUMENTED** — `docs/security-model.md` created (it was referenced but missing) and every
+  doc-drift item fixed; `docs/agent-integration-contract.md` is the stable v1 contract (live-checked
+  against a running API); MCP evaluated and kept as an optional adapter, HTTP is the primitive.
+* **VERIFIED** — CI: PR #2 (this branch → `main`) is open with **10/10 checks green** on the final
+  implementation head `4541594` (runs 49273967490/496/7568); two earlier pushes failed only the
+  `repository structure and config` gate on a stale generated `REPOSITORY_MAP.md`, both recorded
+  in `reports/production-readiness-report.md` §3.
+
+**Final production-readiness verdict: READY WITH MINOR LIMITATIONS** — all 12 acceptance criteria
+VERIFIED (`reports/production-readiness-report.md` §2); the "minor limitations" are the five
+documented caveats listed immediately below (S-7 browser sandboxing and the rest), not unmet
+criteria.
+
+**Known limitations carried forward (must survive any future edit):**
+
+1. **No direct DNS resolution inside workspaces** — proxy-only egress (`NO_PROXY=""`);
+   a gateway DNS stub is the future option (S-9 residual, `docs/security-model.md` non-goal).
+2. **The Prometheus metrics endpoint binds `0.0.0.0:9464`** — firewall it on shared hosts.
+3. **FD inheritance is code-verified only** (`close_fds=True`) — no live leak probe executed
+   (**NOT TESTED**).
+4. **Browser cold start and multi-workspace capacity are NOT MEASURED.**
+5. **Kernel escape and side-channel isolation are outside the security guarantees**
+   (`docs/security-model.md` non-goals).
 
 The lesson from the prior phases held: "configured" is not "enforced" — and this pass added its
 mount-table twin: "bind-mounted once" is not "bind-mounted safely on a shared tree".

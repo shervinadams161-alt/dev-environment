@@ -38,8 +38,8 @@ cd dev-environment
 
 scripts/bootstrap.sh            # inspect the host, report what is and is not possible
 scripts/install.sh --dev        # create .venv, install test requirements
-scripts/run-tests.sh            # 187 tests: no root, no network
-scripts/run-tests.sh --all      # + 8 privileged integration tests (needs sudo)
+scripts/run-tests.sh            # 187 tests (0 skipped): no root, no network
+scripts/run-tests.sh --all      # + 8 privileged integration tests (needs sudo; skipped by default)
 
 .venv/bin/self serve            # API on 8420, metrics on 9464, egress gateway on 8888
 .venv/bin/self doctor           # one-shot health report
@@ -144,9 +144,14 @@ Three practical notes:
 
 ## Continuous integration
 
-Three workflows, nine jobs. Every check was executed locally before being committed, and the workflows
-have since run on GitHub: **nine of nine gates pass** (unit tests on Python 3.11 and 3.12, privileged
-integration tests on a real kernel, structure, secrets, sandbox defaults).
+Three workflows, nine jobs (ten check rows, because the unit-test job runs a 3.11/3.12 matrix).
+Every check was executed locally before being committed, and the workflows have since run on GitHub:
+on pull request **#2** (this branch) every check passes on head `4541594` — runs `49273967490`
+(security), `49273967496` (validate), `49273967568` (test) — **all gates pass** (unit tests on
+Python 3.11 and 3.12, privileged integration tests on a real kernel, structure, secrets, sandbox
+defaults).  Earlier pushes of the same branch failed the `repository structure and config` gate
+twice on a stale `docs/REPOSITORY_MAP.md`; both failures are part of the record and are discussed
+in `reports/documentation-consistency-report.md`.
 
 | Workflow | Gates |
 |---|---|

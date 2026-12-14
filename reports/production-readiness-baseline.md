@@ -18,8 +18,8 @@ available to the audit user. Runtime is stdlib-only Python (~10.4k LOC).
 | Item | Status | Evidence |
 |---|---|---|
 | Unit tests at `5cc2383` | VERIFIED | 164 passed / 6 skipped, 9.5 s (`.venv/bin/python -m pytest tests/unit`) |
-| Privileged integration tests | VERIFIED | 6 passed, 5.2 s (`SELF_TEST_PRIVILEGED=1`, cgroup limits actually enforced) |
-| Full suite | VERIFIED | 170 passed, 14.4 s |
+| Privileged integration tests | VERIFIED | 6 passed, 5.2 s at `5cc2383` (`SELF_TEST_PRIVILEGED=1`, cgroup limits actually enforced) |
+| Full suite | VERIFIED | 170 passed, 14.4 s at `5cc2383` — these are the **baseline-era** counts, kept as audit evidence; the post-fix suites (187 unit + 8 privileged) are in `production-readiness-report.md` §3 |
 | Install path | VERIFIED | `scripts/install.sh --dev` recreates the venv and passes |
 | Doctor | VERIFIED | `self doctor` reports capabilities; its `self browser install` hint referenced a nonexistent subcommand (later fixed) |
 | Code size / layout | VERIFIED | `infrastructure/` core, workspace_manager, execution_runtime, networking, orchestration, storage, monitoring, security, api, browser |

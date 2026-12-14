@@ -213,5 +213,7 @@ Severity uses: CRITICAL / HIGH / MED-HIGH / MED / MED-LOW / LOW.
 
 Every fix above followed: reproduction (recorded commands/outputs) → root cause in code → focused
 patch (no unrelated refactors) → regression test → full suite green (187 unit + 8 privileged at
-`a12a566`) → documentation update (`docs/security-model.md`, reports).  No security property was
+`59163af` — the commit was amended after verification; `a12a566`, seen in older notes, was the
+pre-amend SHA and never existed on the remote) → documentation update (`docs/security-model.md`,
+reports).  No security property was
 weakened to make a test pass.

@@ -60,7 +60,7 @@ opened.
 | `CHANGELOG.md` | 5 KB | All notable changes to this repository. Dates are UTC. |
 | `CONTRIBUTING.md` | 3 KB | scripts/bootstrap.sh      # what can this host actually do? |
 | `LICENSE` | 1 KB | MIT License |
-| `README.md` | 10 KB | Isolated, reproducible, auditable execution infrastructure for autonomous AI coding agents. |
+| `README.md` | 11 KB | Isolated, reproducible, auditable execution infrastructure for autonomous AI coding agents. |
 | `SECURITY.md` | 5 KB | Report privately via GitHub Security Advisories ("Security" tab → "Report a vulnerability") or by |
 
 ### Status and honest limits
@@ -69,14 +69,14 @@ opened.
 
 | File | Size | Starts with |
 |---|---|---|
-| `reports/environment-audit.md` | 18 KB | Classification used throughout: **VF** = Verified Fact, **DL** = Detected Limitation, **PP** = Potential Probl |
+| `reports/environment-audit.md` | 18 KB | > **HISTORICAL RECORD (2026-12-13/14).** This audit ran on the earlier branch |
 | `reports/hardware-inventory.md` | 5 KB | Legend: **VF** verified fact · **DL** detected limitation · **RI** recommended improvement · **AP** needs perm |
-| `reports/implementation-notes.md` | 28 KB | This file records defects discovered *while building* SELF, because several were only visible by actually |
+| `reports/implementation-notes.md` | 29 KB | > **HISTORICAL RECORD.** Defects and test counts (26 passed, then 51 passed) are as of the early |
 | `reports/implementation-roadmap.md` | 11 KB | The roadmap is deliberately reorganised around the audit findings rather than the brief's ordering, because |
 | `reports/network-audit.md` | 10 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
-| `reports/progress.md` | 24 KB | inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is |
+| `reports/progress.md` | 28 KB | autonomous inspect → analyse → plan → implement → test → fix → retest → document loop. The final |
 | `reports/repository-map-audit.md` | 9 KB | > ## ⚠️ HISTORICAL RECORD — ALL FINDINGS BELOW ARE FIXED |
-| `reports/repository-map-fix-report.md` | 17 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
+| `reports/repository-map-fix-report.md` | 18 KB | > **HISTORICAL RECORD (2026-12-14).** Describes the `arena/beaa36f9-dev-environment` era |
 | `reports/security-audit.md` | 9 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
 
 ### Documentation
@@ -239,8 +239,8 @@ opened.
 | `reports/integration-test-report.md` | 6 KB | instance (or the manager directly where noted), on the audit host.  Workspace ids, snapshot ids |
 | `reports/performance-baseline.md` | 4 KB | in this engagement; nothing is extrapolated or estimated.  Where a metric was not measured it says |
 | `reports/production-readiness-baseline.md` | 7 KB | does* versus what its documentation *claims*, before any hardening work. |
-| `reports/production-readiness-report.md` | 8 KB | [`production-readiness-baseline.md`](production-readiness-baseline.md) · |
-| `reports/publication-verification.md` | 8 KB | This document exists because a review asserted that the published branch still contained the old |
+| `reports/production-readiness-report.md` | 9 KB | [`production-readiness-baseline.md`](../reports/production-readiness-baseline.md) · |
+| `reports/publication-verification.md` | 8 KB | > **HISTORICAL RECORD (2026-12-14).** This verification ran against the earlier branch |
 | `reports/security-hardening-report.md` | 14 KB | Method: white-box review of every isolation layer plus black-box reproduction against a live |
 | `requirements-browser.txt` | 637 B | @sparticuz/chromium@131.0.1 |
 | `requirements-dev.txt` | 502 B | pytest==9.2.0 |

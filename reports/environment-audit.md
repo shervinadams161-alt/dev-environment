@@ -1,5 +1,10 @@
 # SELF — Environment Audit
 
+> **HISTORICAL RECORD (2026-12-13/14).** This audit ran on the earlier branch
+> `arena/beaa36f9-dev-environment` (base `d809f908`); the branch reference and any counts below are
+> kept unchanged as evidence of that tree. Current branch: `arena/15fd8d59-dev-environment` — see
+> `reports/production-readiness-report.md` for the final state.
+
 **Audit date:** 2026-12-13 (UTC)
 **Auditor:** Principal Infrastructure Engineer (autonomous agent session)
 **Scope:** the isolated sandbox checkout at `/home/user/dev-environment`

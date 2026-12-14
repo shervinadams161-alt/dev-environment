@@ -1,5 +1,9 @@
 # Implementation Notes — failure modes found and fixed
 
+> **HISTORICAL RECORD.** Defects and test counts (26 passed, then 51 passed) are as of the early
+> build phases on `main`-line history and are kept unchanged as evidence. The final suites are
+> 187 unit + 8 privileged — see `reports/documentation-consistency-report.md`.
+
 This file records defects discovered *while building* SELF, because several were only visible by actually
 running the system.  Each entry states the symptom, the root cause, the fix, and the regression guard.
 
