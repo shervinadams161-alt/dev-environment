@@ -169,11 +169,6 @@ def apply_landlock(writable: tuple[str, ...] = WRITABLE_PATHS) -> int:
     for path in writable:
         _add_rule(path, allowed_writes)
 
-    for path in ():  # placeholder to keep the diff minimal
-        pass
-    if False:
-        pass
-
     rc = libc.syscall(
         ctypes.c_long(SYS_LANDLOCK_RESTRICT_SELF),
         ctypes.c_int(ruleset_fd),

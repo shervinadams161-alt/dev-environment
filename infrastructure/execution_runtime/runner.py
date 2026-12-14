@@ -173,6 +173,11 @@ def run_sandboxed(
 
     start_wall = _now_iso()
     started = time.monotonic()
+    # Per-execution resource attribution: the cgroup lives for the whole workspace, so its
+    # counters are cumulative.  Snapshot the OOM counter and reset memory.peak so this execution's
+    # result describes this execution only (a previous OOM must not mark every later run).
+    oom_before = cg.stats(workspace.id).oom_kills
+    cg.reset_peak(workspace.id)
     stdout_cap = _BoundedCapture  # alias for readability
     proc: subprocess.Popen[bytes] | None = None
     out_reader: _BoundedCapture | None = None
@@ -233,7 +238,7 @@ def run_sandboxed(
     duration_ms = round((time.monotonic() - started) * 1000, 2)
 
     stats = cg.stats(workspace.id)
-    oom = stats.oom_kills > 0
+    oom = stats.oom_kills > oom_before
 
     stdout_text = redactor.text(out_reader.text() if out_reader else "")
     stderr_text = redactor.text(err_reader.text() if err_reader else "")

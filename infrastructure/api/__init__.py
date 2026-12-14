@@ -65,7 +65,13 @@ def build_api(
     gateway = None
     if start_gateway and settings.network.enabled:
         gateway = EgressGateway(
-            bind="0.0.0.0", port=settings.network.proxy_port, policy_for=manager.policy_for
+            # Loopback for host-local clients only (S-11): workspaces reach the gateway through
+            # their own on-link gateway address, which `ensure_gateway_listener` binds per
+            # workspace.  The wildcard bind would publish an open proxy on every host interface.
+            bind="127.0.0.1", port=settings.network.proxy_port,
+            policy_for=manager.policy_for,
+            # Identity by client source IP; the X-Self-Workspace header is advisory (S-3).
+            identify=manager.workspace_id_for_client,
         )
         gateway.start()
         manager.attach_gateway(gateway)

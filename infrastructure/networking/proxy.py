@@ -91,10 +91,14 @@ class EgressGateway:
         idle_timeout_s: float = 60.0,
         connect_timeout_s: float = 10.0,
         max_connections: int = 256,
+        identify: Callable[[str], str | None] | None = None,
     ) -> None:
         self.bind = bind
         self.port = port
         self._policy_for = policy_for
+        # Workspace identity for policy decisions: derived from the client's source IP via
+        # ``identify`` when supplied (report S-3).  The X-Self-Workspace header is advisory only.
+        self._identify = identify
         self._audit = audit or (lambda event: None)
         self.idle_timeout_s = idle_timeout_s
         self.connect_timeout_s = connect_timeout_s
@@ -250,8 +254,19 @@ class EgressGateway:
             head, leftover = self._read_head(client)
             if not head:
                 return
-            # The workspace id travels in a header set by the entry script (see netns/proxy wiring).
-            workspace = _header(head, "x-self-workspace")
+            # Workspace identity.  The X-Self-Workspace header is only a hint: the authoritative
+            # source is the TCP client address, because only a workspace's own netns can originate
+            # a connection from its allocated subnet (report S-3, S-11).
+            workspace = self._resolve_identity(addr[0], _header(head, "x-self-workspace"))
+            if workspace is None and self._identify is not None:
+                _send_error(client, 403, "connection source is not a workspace gateway address")
+                self.stats.incr(denied_total=1)
+                self._audit({
+                    "event": "proxy.connection_denied", "reason": "unidentified_source",
+                    "source_ip": addr[0],
+                    "claimed_workspace": _header(head, "x-self-workspace"),
+                })
+                return
             request_line = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
             parts = request_line.split()
             if len(parts) < 3:
@@ -279,6 +294,33 @@ class EgressGateway:
                 client.close()
             except OSError:
                 pass
+
+    def _resolve_identity(self, ip: str, claimed: str | None) -> str | None:
+        """Decide which workspace a connection belongs to.
+
+        With ``identify`` wired (production), the client's source IP is authoritative and the
+        header is cross-checked: a mismatch is a spoofing attempt and fails closed; an
+        unidentifiable source is refused outright.  Without ``identify`` (tests, embedded uses)
+        the header is trusted as before.
+        """
+        if self._identify is None:
+            return claimed
+        identified = self._identify(ip)
+        if identified is None:
+            log.warning(
+                "proxy connection from unidentified source",
+                extra={"event": "proxy.unidentified_source", "source_ip": ip,
+                       "claimed_workspace": claimed},
+            )
+            return None
+        if claimed and claimed != identified:
+            log.warning(
+                "proxy workspace header mismatch (possible spoofing)",
+                extra={"event": "proxy.identity_mismatch", "source_ip": ip,
+                       "claimed_workspace": claimed, "actual_workspace": identified},
+            )
+            return None
+        return identified
 
     def _read_head(self, client: socket.socket) -> tuple[bytes, bytes]:
         buffer = b""

@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import shutil
 import tarfile
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -138,6 +139,10 @@ class WorkspaceManager:
         self._proxy_url_for = proxy_url_for  # callable(plan) -> str | None
         self._gateway = None                 # optional shared EgressGateway (see start_gateway)
         self._allowlist = Allowlist.load(settings.network.allowlist_file)
+        # Serialises the name-check + network-index allocation + record insert in create():
+        # without it two concurrent creates can pick the same net_index (TOCTOU against the DB)
+        # and then race over the same netns/veth/subnet (report S-6).
+        self._create_lock = threading.Lock()
 
     # -- infrastructure accessors ------------------------------------------
     @property
@@ -153,6 +158,37 @@ class WorkspaceManager:
             log.error("backend selection failed", extra={"event": "backend.select_failed",
                                                          "error": str(exc)})
             return "unavailable"
+
+    def workspace_id_for_client(self, ip: str) -> str | None:
+        """Map a client's source IP to the workspace whose network namespace owns it.
+
+        The egress gateway derives workspace identity from the TCP source address of each
+        connection (report S-3): only a workspace's own netns can originate a connection from its
+        allocated subnet, so this mapping — not any request header — is authoritative.
+        """
+        import ipaddress
+
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return None
+        for row in self.db.query(
+            "SELECT id, net_index FROM workspaces "
+            "WHERE net_index IS NOT NULL AND state != 'removed'"
+        ):
+            try:
+                plan = plan_for(str(row["id"]), int(row["net_index"]),
+                                self.settings.network.subnet_base)
+            except Exception:  # pragma: no cover - defensive
+                continue
+            if str(addr) in {plan.gateway_ip, plan.workspace_ip}:
+                return str(row["id"])
+            try:
+                if addr in ipaddress.ip_network(plan.subnet, strict=False):
+                    return str(row["id"])
+            except ValueError:  # pragma: no cover
+                continue
+        return None
 
     def policy_for(self, workspace_id: str | None) -> PolicyEngine:
         profile = None
@@ -330,33 +366,39 @@ class WorkspaceManager:
         spec.validate()
         definition = self.profiles.load(spec.profile)  # raises NotFoundError for a bad profile
 
-        existing = self.db.query(
-            "SELECT id FROM workspaces WHERE name = ? AND state != 'removed'", (spec.name,)
-        )
-        if existing:
-            raise ConflictError("a workspace with that name already exists", name=spec.name,
-                                workspace=existing[0]["id"])
-        self._check_concurrency()
+        # Name check, network-index allocation and the record insert must be atomic with respect
+        # to concurrent creates (report S-6: duplicate net_index led to netns/veth collisions and
+        # cross-deleted subnets).
+        with self._create_lock:
+            existing = self.db.query(
+                "SELECT id FROM workspaces WHERE name = ? AND state != 'removed'", (spec.name,)
+            )
+            if existing:
+                raise ConflictError("a workspace with that name already exists", name=spec.name,
+                                    workspace=existing[0]["id"])
+            self._check_concurrency()
 
-        limits = self.settings.limits
-        workspace = Workspace(
-            id=new_id(PREFIX_WORKSPACE),
-            name=spec.name,
-            profile=spec.profile,
-            state=WorkspaceState.DEFINED,
-            created_at=_utcnow(),
-            updated_at=_utcnow(),
-            memory_mb=min(spec.memory_mb or limits.memory_mb, max(limits.memory_mb, 4096)),
-            pids_max=spec.pids_max or limits.pids_max,
+            limits = self.settings.limits
+            workspace = Workspace(
+                id=new_id(PREFIX_WORKSPACE),
+                name=spec.name,
+                profile=spec.profile,
+                state=WorkspaceState.DEFINED,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+                memory_mb=min(spec.memory_mb or limits.memory_mb, max(limits.memory_mb, 4096)),
+                pids_max=spec.pids_max or limits.pids_max,
             cpu_quota=spec.cpu_quota or limits.cpu_quota,
-            net_index=self._next_net_index(),
-            netns=None,
-            allow_git_credentials=spec.allow_git_credentials,
-            description=spec.description,
-            labels=dict(spec.labels),
-            metadata={"definition_toolchains": len(definition.toolchains)},
-        )
-        self._save(workspace)
+            # S-7: a spec that does not want networking gets no network index and therefore no
+            # netns; executions then run in an empty network namespace (offline).
+            net_index=self._next_net_index() if spec.network else None,
+                netns=None,
+                allow_git_credentials=spec.allow_git_credentials,
+                description=spec.description,
+                labels=dict(spec.labels),
+                metadata={"definition_toolchains": len(definition.toolchains)},
+            )
+            self._save(workspace)
         log_event(
             log, 20, "workspace.created", "workspace record created",
             workspace=workspace.id, profile=workspace.profile, name=workspace.name,
@@ -403,11 +445,13 @@ class WorkspaceManager:
         """Materialise filesystem, cgroup and network namespace."""
         image = self.materialise_image(workspace.profile)
         layout = self.layout_for(workspace)
+        plan = self._plan_for(workspace)
         preparer = SandboxPreparer(
             layout,
             runtime_uid=self.settings.runtime.workspace_uid,
             runtime_gid=self.settings.runtime.workspace_gid,
             tmpfs_mb=self.settings.limits.tmpfs_mb,
+            gateway_ip=plan.gateway_ip if plan else None,
         )
         preparer.prepare()
         import os
@@ -628,6 +672,10 @@ Files written here survive `stop`/`start` and are included in snapshots.
             self._prepare(workspace)
             handle = self.handle(self.get(workspace_id))
 
+        # S-12: `limits.disk_quota_mb` is enforced at every execution boundary (it is also
+        # surfaced through status()).
+        self._check_disk_quota(workspace, handle.layout)
+
         merged_env = dict(handle.profile_env)
         merged_env.update(env or {})
 
@@ -802,15 +850,47 @@ Files written here survive `stop`/`start` and are included in snapshots.
 
     @staticmethod
     def _safe_extract(tar: tarfile.TarFile, destination: Path) -> None:
+        """Extract ``tar`` into ``destination``, member by member, with strict validation.
+
+        Hard requirement: a crafted archive must not be able to write outside ``destination``.
+        The historical implementation resolved each name with ``str.startswith`` (which passes for
+        ``/dst-evil`` when ``destination`` is ``/dst``), silently skipped link *entries* yet still
+        called ``extractall`` — which recreates those links — and so a symlink member plus a regular
+        member whose path runs through it wrote outside the destination (report S-5).
+        """
+        import os
+        import shutil
+
         destination = destination.resolve()
         for member in tar.getmembers():
-            member_path = (destination / member.name).resolve()
-            if not str(member_path).startswith(str(destination)):
-                raise ValidationError("snapshot contains an unsafe path", member=member.name)
-            if member.issym() or member.islnk():
+            name = member.name
+            if name.startswith("/") or "\0" in name:
+                raise ValidationError("snapshot contains an unsafe path", member=name)
+            # Resolve the final location with full symlink resolution and require real
+            # containment (a proper path-boundary check, not a string prefix).
+            target = (destination / name).resolve()
+            if target != destination and destination not in target.parents:
+                raise ValidationError("snapshot contains an unsafe path", member=name)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
                 continue
-        # `filter=` needs Python >= 3.11.4; the membership check above is the safety mechanism.
-        tar.extractall(destination)  # noqa: S202 - validated above
+            if not member.isfile():
+                # Symlinks, hardlinks, devices, fifos: never materialise them.  Creating the
+                # link is exactly the primitive used for the escape, and no legitimate workspace
+                # snapshot contains them.
+                raise ValidationError(
+                    "snapshot contains an unsupported entry type", member=name,
+                    entry_type=member.type.decode("ascii", "replace"),
+                )
+            source = tar.extractfile(member)
+            if source is None:  # pragma: no cover - defensive
+                raise ValidationError("snapshot entry is unreadable", member=name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "wb") as out:
+                shutil.copyfileobj(source, out)
+            # Apply permissions but strip setuid/setgid/sticky bits.
+            os.chmod(target, member.mode & 0o777)
+        return destination
 
     def list_snapshots(self, workspace_id: str) -> list[dict[str, Any]]:
         return self.db.query(
@@ -820,6 +900,20 @@ Files written here survive `stop`/`start` and are included in snapshots.
         )
 
     # -- observation --------------------------------------------------------
+    def _check_disk_quota(self, workspace: Workspace, layout: Any) -> None:
+        """Enforce ``limits.disk_quota_mb`` on the project tree (report S-12)."""
+        quota_mb = int(getattr(self.settings.limits, "disk_quota_mb", 0) or 0)
+        if quota_mb <= 0:
+            return
+        used = dir_size(layout.project) if layout.project.exists() else 0
+        if used > quota_mb * 1024 * 1024:
+            raise ResourceExhaustedError(
+                "workspace project tree exceeds the configured disk quota",
+                workspace=workspace.id,
+                used_mb=used // (1024 * 1024),
+                quota_mb=quota_mb,
+            )
+
     def status(self, workspace_id: str) -> dict[str, Any]:
         workspace = self.get(workspace_id)
         layout = self.layout_for(workspace)
@@ -842,6 +936,7 @@ Files written here survive `stop`/`start` and are included in snapshots.
                 "oom_kills": stats.oom_kills,
                 "processes": stats.pids_current,
                 "network_namespace": workspace.netns,
+                "disk_quota_mb": int(getattr(self.settings.limits, "disk_quota_mb", 0) or 0),
             },
             "executions": {
                 "total": int(executions[0]["n"] or 0) if executions else 0,

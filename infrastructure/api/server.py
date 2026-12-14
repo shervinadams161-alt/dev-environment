@@ -553,6 +553,7 @@ class SelfApiServer:
             mode=str(body.get("mode") or "screenshot"),
             full_page=bool(body.get("full_page", False)),
             timeout_s=body.get("timeout_s"),
+            eval_script=body.get("eval_script") if isinstance(body.get("eval_script"), str) else None,
         )
         return Response(200 if result.ok else 502, {"browser": result.as_dict()})
 
@@ -580,6 +581,26 @@ class SelfApiServer:
     def make_handler(self) -> type[BaseHTTPRequestHandler]:
         server = self
 
+        # Per-IP rate limiting (report S-8): a fixed window of `RATE_LIMIT` requests per 60 s per
+        # source address.  The API is intended for a local agent, so this only needs to blunt
+        # runaway clients and credential brute force, not shape legitimate traffic.
+        RATE_LIMIT = 600
+        rate_lock = threading.Lock()
+        rate_buckets: dict[str, list[float]] = {}
+
+        def rate_allow(ip: str) -> bool:
+            now = time.monotonic()
+            with rate_lock:
+                if len(rate_buckets) > 4096:  # bound memory: drop state wholesale when flooded
+                    rate_buckets.clear()
+                bucket = rate_buckets.setdefault(ip, [])
+                cutoff = now - 60.0
+                bucket[:] = [t for t in bucket if t > cutoff]
+                if len(bucket) >= RATE_LIMIT:
+                    return False
+                bucket.append(now)
+                return True
+
         class Handler(BaseHTTPRequestHandler):
             server_version = "SELF-api/1"
             sys_version = ""
@@ -587,6 +608,11 @@ class SelfApiServer:
 
             def log_message(self, fmt: str, *args: Any) -> None:
                 log.debug("access", extra={"event": "api.access", "msg": fmt % args})
+
+            def setup(self) -> None:  # noqa: D102
+                super().setup()
+                # Bound how long a client may hold a connection open mid-request (report S-8).
+                self.connection.settimeout(30.0)
 
             def _read_body(self) -> bytes:
                 length_header = self.headers.get("content-length")
@@ -607,6 +633,18 @@ class SelfApiServer:
                 started = time.perf_counter()
                 parsed = urlparse(self.path)
                 path = parsed.path.rstrip("/") or "/"
+                remote_ip = self.client_address[0] if self.client_address else ""
+                if not rate_allow(remote_ip):
+                    response = _error_response(
+                        429, "rate_limited", "too many requests; slow down"
+                    )
+                    self._send(response)
+                    log.warning(
+                        "request rate limited",
+                        extra={"event": "api.rate_limited", "method": self.command,
+                               "path": path, "remote": remote_ip},
+                    )
+                    return
                 request = Request(
                     method=self.command,
                     path=path,

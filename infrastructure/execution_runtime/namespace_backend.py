@@ -79,11 +79,15 @@ class SandboxPreparer:
     def __init__(
         self, layout: Layout, *, tmpfs_mb: int = 64,
         runtime_uid: int = 1000, runtime_gid: int = 1000,
+        gateway_ip: str | None = None,
     ) -> None:
         self.layout = layout
         self.tmpfs_mb = tmpfs_mb
         self.runtime_uid = runtime_uid
         self.runtime_gid = runtime_gid
+        # The workspace's own on-link gateway address; becomes the synthetic resolv.conf
+        # nameserver (report S-9: the global gateway IP is unreachable from a workspace netns).
+        self.gateway_ip = gateway_ip
 
     # -- creation -----------------------------------------------------------
     def prepare(self) -> None:
@@ -156,7 +160,10 @@ class SandboxPreparer:
             "hostname": "self-sandbox\n",
             "hosts": "127.0.0.1 localhost\n::1 localhost\n",
             "nsswitch.conf": "passwd: files\ngroup: files\nhosts: files dns\n",
-            "resolv.conf": "nameserver 10.77.0.1\noptions timeout:2 attempts:2\n",
+            # Per-workspace gateway (S-9).  Note: no DNS stub currently listens on the gateway
+            # (docs/security-model.md); name resolution inside workspaces is not implemented and
+            # egress clients must use the HTTP proxy (NO_PROXY is empty).
+            "resolv.conf": f"nameserver {self.gateway_ip or '10.77.0.1'}\noptions timeout:2 attempts:2\n",
             "profile": "export PS1='self:\\w$ '\n",
         }
         for name, content in files.items():

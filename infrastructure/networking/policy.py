@@ -133,6 +133,34 @@ def _normalise(host: str) -> str:
     return host.strip().lower().rstrip(".")
 
 
+def _canonical_ip(value: str) -> str | None:
+    """Return the canonical IP literal for ``value`` if it *is* an IP in any accepted form.
+
+    Numeric evasion spellings (``2130706433``, ``0x7f000001``, ``127.1``), bracketed IPv6,
+    IPv4-mapped IPv6 (``::ffff:127.0.0.1``) and NAT64 (``64:ff9b::127.0.0.1``) all collapse to a
+    single canonical spelling so deny checks cannot be evaded by re-spelling the same address
+    (report S-4).
+    """
+    v = value.strip()
+    if v.startswith("[") and v.endswith("]"):
+        v = v[1:-1]
+    try:
+        return socket.inet_ntoa(socket.inet_aton(v))
+    except OSError:
+        pass
+    try:
+        addr = ipaddress.ip_address(v)
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address):
+        mapped = addr.ipv4_mapped
+        if mapped is not None:
+            return str(mapped)
+        if addr.packed[:12] == bytes.fromhex("0064ff9b0000000000000000"):  # NAT64 well-known prefix
+            return socket.inet_ntoa(addr.packed[12:])
+    return str(addr)
+
+
 def _reject_private_entries(hosts: Iterable[str], path: Path) -> None:
     """A literal private IP in the allowlist is a configuration error, not a permission."""
     for host in hosts:
@@ -188,8 +216,9 @@ class PolicyEngine:
     # -- checks -------------------------------------------------------------
     def check_address(self, address: str) -> Decision | None:
         """Refuse private/reserved destinations.  Returns a denial Decision or None."""
+        value = _canonical_ip(address) or address
         try:
-            addr = ipaddress.ip_address(address)
+            addr = ipaddress.ip_address(value)
         except ValueError:
             return Decision(False, "unparseable address", host=address, port=0, address=address)
         for net in DENIED_NETWORKS:
@@ -198,10 +227,10 @@ class PolicyEngine:
                     return None
                 return Decision(
                     allowed=False,
-                    reason=f"destination {address} is in denied network {net}",
+                    reason=f"destination {value} is in denied network {net}",
                     host=str(addr),
                     port=0,
-                    address=address,
+                    address=value,
                     matched_rule=str(net),
                 )
         return None
@@ -233,6 +262,11 @@ class PolicyEngine:
                 False, f"port {port} is not in the allowed set {sorted(self.allowed_ports)}",
                 host=host, port=port,
             )
+        # Canonicalise any IP spelling first so numeric evasion forms ("2130706433", "0x7f000001",
+        # "127.1", "[::1]", "::ffff:127.0.0.1") take the IP-literal path below (report S-4).
+        canonical = _canonical_ip(host)
+        if canonical is not None:
+            host = canonical
         # A literal IP is checked directly (and can never be allowlisted).
         try:
             literal = str(ipaddress.ip_address(host))

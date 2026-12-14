@@ -51,6 +51,10 @@ log = get_logger("networking.netns")
 
 NETNS_PREFIX_WS = "self-ws-"
 NETNS_PREFIX_GW = "self-gw-"
+#: The egress gateway port; kept in one place (NetPlan.proxy_url, the INPUT allow rule).
+GATEWAY_PORT = 8888
+#: Host-side gateway *interfaces* are named ``selfgw<8-hex>`` (see ``gateway_iface``).
+GW_IFACE_PREFIX = "selfgw"
 
 #: Ranges blackholed inside every workspace namespace (defence in depth on top of the proxy policy).
 ISOLATION_BLACKHOLES = (
@@ -76,7 +80,7 @@ class NetPlan:
 
     @property
     def proxy_url(self) -> str:
-        return f"http://{self.gateway_ip}:8888"
+        return f"http://{self.gateway_ip}:{GATEWAY_PORT}"
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -146,11 +150,15 @@ class NetworkManager:
         self.require()
         self.destroy(plan)
         self._remove_stray_peer()
+        # The peer name must be unique per workspace: with the literal "veth0" two concurrent
+        # creates collided ("File exists" was tolerated), and `ip link set veth0 netns` then moved
+        # the *other* workspace's peer (report S-6).  The name lives under 15 chars (IFNAMSIZ).
+        peer = f"{plan.gw_iface}p"
         steps: list[list[str]] = [
             ["ip", "netns", "add", plan.ws_netns],
             ["ip", "link", "add", plan.gw_iface, "type", "veth",
-             "peer", "name", "veth0"],
-            ["ip", "link", "set", "veth0", "netns", plan.ws_netns],
+             "peer", "name", peer],
+            ["ip", "link", "set", peer, "netns", plan.ws_netns],
             ["ip", "addr", "add", f"{plan.gateway_ip}/30", "dev", plan.gw_iface],
             ["ip", "link", "set", plan.gw_iface, "up"],
         ]
@@ -168,14 +176,14 @@ class NetworkManager:
         # development; see reports/implementation-notes.md).
         inner = [
             ["ip", "netns", "exec", plan.ws_netns, "ip", "link", "set", "lo", "up"],
-            ["ip", "netns", "exec", plan.ws_netns, "ip", "link", "set", "veth0", "up"],
+            ["ip", "netns", "exec", plan.ws_netns, "ip", "link", "set", peer, "up"],
             # The peer needs a moment to reach LOWER_UP; adding the address afterwards makes the
             # subnet route on-link so the gateway /32 is resolvable (observed failure mode otherwise).
             ["ip", "netns", "exec", plan.ws_netns, "sh", "-c",
-             "for i in 1 2 3 4 5; do [ \"$(cat /sys/class/net/veth0/carrier 2>/dev/null)\" = 1 ] "
+             "for i in 1 2 3 4 5; do [ \"$(cat /sys/class/net/" + peer + "/carrier 2>/dev/null)\" = 1 ] "
              "&& break; sleep 0.2; done; true"],
             ["ip", "netns", "exec", plan.ws_netns, "ip", "addr", "add",
-             f"{plan.workspace_ip}/30", "dev", "veth0"],
+             f"{plan.workspace_ip}/30", "dev", peer],
             # The only route a workspace has: to the SELF gateway.
             ["ip", "netns", "exec", plan.ws_netns, "ip", "route", "add",
              "default", "via", plan.gateway_ip],
@@ -194,7 +202,7 @@ class NetworkManager:
         # evaluated for it.
         isolation = [
             ["ip", "netns", "exec", plan.ws_netns, "ip", "route", "replace",
-             f"{plan.gateway_ip}/32", "dev", "veth0"],
+             f"{plan.gateway_ip}/32", "dev", peer],
         ]
         for cidr in ISOLATION_BLACKHOLES:
             isolation.append(
@@ -210,6 +218,7 @@ class NetworkManager:
                     step=" ".join(step),
                     output=out.strip()[:400],
                 )
+        self._install_input_rules(plan)
         log.info(
             "workspace network namespace created",
             extra={
@@ -238,8 +247,14 @@ class NetworkManager:
             if len(parts) < 2:
                 continue
             name = parts[1].strip().split("@")[0]
-            if name == self.PEER_NAME:
-                run_privileged(["ip", "link", "del", self.PEER_NAME], timeout=15)
+            # A peer still living in the host namespace is always a stray: live peers are moved
+            # into their workspace netns at creation.  Cover the legacy literal name and the
+            # per-workspace "<gw_iface>p" names (report S-6).  Live gateway halves are
+            # "selfgw<8-hex>" and never end in "p", so they cannot be matched here.
+            if name == self.PEER_NAME or (
+                name.startswith(GW_IFACE_PREFIX) and name.endswith("p") and len(name) == 15
+            ):
+                run_privileged(["ip", "link", "del", name], timeout=15)
 
     def exists(self, plan: NetPlan) -> bool:
         code, out = run_privileged(["ip", "netns", "list"], timeout=15)
@@ -249,6 +264,7 @@ class NetworkManager:
         """Remove the namespace, its veth peer, the host interface and routes."""
         # Deleting the namespace removes the peer interface with it, which also releases the
         # host-side interface; do the namespace first so nothing dangles.
+        self._remove_input_rules(plan)
         run_privileged(["ip", "netns", "del", plan.ws_netns], timeout=20)
         run_privileged(["ip", "link", "del", plan.gw_iface], timeout=20)
         self._release_subnet(plan.subnet)
@@ -257,6 +273,55 @@ class NetworkManager:
             "workspace network namespace destroyed",
             extra={"event": "network.namespace_destroyed", "workspace": plan.workspace_id},
         )
+
+    # -- gateway-interface hardening (report S-2) ---------------------------
+    def _input_rule_specs(self, plan: NetPlan) -> list[list[str]]:
+        """The three INPUT rules that restrict the host's own services on ``gw_iface``.
+
+        Without them the /32 host route on the workspace's gateway interface makes the host answer
+        *every* port over that path (sshd, rpcbind, the metrics exporter, ...): the blackhole
+        routes inside the namespace only stop the workspace from *initiating* connections to
+        host services — they do not stop the host from *answering* probes sent to the gateway
+        address (report S-2).
+        """
+        return [
+            ["INPUT", "-i", plan.gw_iface, "-m", "conntrack",
+             "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
+            # The egress gateway itself must stay reachable on its port.
+            ["INPUT", "-i", plan.gw_iface, "-p", "tcp", "--dport", str(GATEWAY_PORT),
+             "-j", "ACCEPT"],
+            ["INPUT", "-i", plan.gw_iface, "-j", "DROP"],
+        ]
+
+    def _install_input_rules(self, plan: NetPlan) -> None:
+        code, _ = run_privileged(["iptables", "--version"], timeout=10)
+        if code != 0:
+            log.warning(
+                "iptables unavailable; host services are reachable through the workspace gateway "
+                "interface (report S-2 not mitigated)",
+                extra={"event": "network.iptables_unavailable", "workspace": plan.workspace_id},
+            )
+            return
+        self._remove_input_rules(plan)  # idempotent
+        for spec in self._input_rule_specs(plan):
+            code, out = run_privileged(["iptables", "-A", *spec], timeout=10)
+            if code != 0:
+                log.warning(
+                    "could not install gateway INPUT rule",
+                    extra={"event": "network.iptables_rule_failed",
+                           "workspace": plan.workspace_id, "rule": " ".join(spec),
+                           "error": out.strip()[:200]},
+                )
+
+    def _remove_input_rules(self, plan: NetPlan) -> None:
+        code, _ = run_privileged(["iptables", "--version"], timeout=10)
+        if code != 0:
+            return
+        for spec in self._input_rule_specs(plan):
+            for _ in range(8):
+                code, _ = run_privileged(["iptables", "-D", *spec], timeout=10)
+                if code != 0:
+                    break
 
     def _release_subnet(self, subnet: str) -> None:
         """Delete any host interface still configured inside ``subnet``.
@@ -274,7 +339,7 @@ class NetworkManager:
             if len(parts) < 2:
                 continue
             iface = parts[1].rstrip(":")
-            if not iface.startswith(NETNS_PREFIX_GW):
+            if not iface.startswith(GW_IFACE_PREFIX):
                 continue
             for token in parts:
                 if "/" not in token:

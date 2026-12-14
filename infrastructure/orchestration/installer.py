@@ -25,7 +25,11 @@ log = get_logger("orchestration.installer")
 
 #: Where pip installs land inside the sandbox.  ``--user`` keeps the system tree untouched
 #: (it is read-only anyway) and puts packages in the workspace-private overlay.
-PIP_FLAGS = ("--user", "--no-input", "--disable-pip-version-check")
+# `--break-system-packages` is required because the rootfs toolchain reuses the distro python,
+# which is PEP 668 "externally managed" (pip >= 23 refuses plain installs in it; verified exit 1
+# without the flag).  The install target is always the workspace's private rootfs overlay, never
+# the host.
+PIP_FLAGS = ("--user", "--no-input", "--disable-pip-version-check", "--break-system-packages")
 NPM_FLAGS = ("--no-audit", "--no-fund", "--no-update-notifier")
 
 

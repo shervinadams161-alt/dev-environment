@@ -123,17 +123,15 @@ class CgroupManager:
         try:
             target.write_text(value, encoding="utf-8")
         except (PermissionError, OSError):
-            # Root-owned hierarchy: write through a privileged helper.
-            code, out = run_privileged(["tee", str(target)], timeout=10) if False else (1, "")
+            # Root-owned hierarchy: write through the privileged helper.
+            code, out = _privileged_write(target, value)
             if code != 0:
-                code, out = _privileged_write(target, value)
-                if code != 0:
-                    raise SandboxError(
-                        "cannot write cgroup file",
-                        file=str(target),
-                        value=value,
-                        output=out.strip(),
-                    )
+                raise SandboxError(
+                    "cannot write cgroup file",
+                    file=str(target),
+                    value=value,
+                    output=out.strip(),
+                )
 
     def apply_limits(self, workspace_id: str, limits: CgroupLimits) -> None:
         path = self._path(workspace_id)
@@ -183,6 +181,21 @@ class CgroupManager:
                     pid=pid,
                     output=out.strip(),
                 )
+
+    def reset_peak(self, workspace_id: str) -> bool:
+        """Reset ``memory.peak`` so the next reading reflects only the coming execution.
+
+        The cgroup lives for the workspace, but `peak_memory_bytes` in an ExecResult must describe
+        that one execution.  ``memory.peak`` resets on write (Linux >= 5.19); returns False when
+        the write is not possible, in which case the caller falls back to the cumulative value.
+        """
+        target = self._path(workspace_id) / "memory.peak"
+        try:
+            target.write_text("0", encoding="utf-8")
+            return True
+        except (PermissionError, OSError):
+            code, _ = _privileged_write(target, "0")
+            return code == 0
 
     def stats(self, workspace_id: str) -> CgroupStats:
         path = self._path(workspace_id)
