@@ -1,6 +1,6 @@
 # Production-readiness report — SELF dev-environment
 
-**Date:** 2026-12-14 · **Branch:** `arena/15fd8d59-dev-environment` (base `d809f90`, head `a12a566`+)
+**Date:** 2026-12-14 · **Branch:** `arena/15fd8d59-dev-environment` (base `d809f90`, head `da17f4c`)
 **Auditor role:** Principal Infra / AppSec / Kernel / DevOps / SRE / QA (Phase 2 engagement).
 **Companion documents:**
 [`production-readiness-baseline.md`](production-readiness-baseline.md) ·
@@ -68,7 +68,7 @@ metrics bind).  Documentation drift that made the docs unusable as evidence has 
 | privileged (`SELF_TEST_PRIVILEGED=1 pytest tests/integration`) | **8 passed** (6 resource-limit + 2 recovery) |
 | doc-number checker (`scripts/check-doc-numbers.py`) | OK (19 routes, 187 collected) |
 | integration scenarios A–E | all VERIFIED (see `integration-test-report.md`) |
-| CI (GitHub Actions) | inspected in Phase 8; claims not repeated here without run evidence |
+| CI (GitHub Actions) | **VERIFIED all-green on this branch** — PR #2 (`arena/15fd8d59-dev-environment` → `main`), runs 49273353804/49273353841/49273353848: `repository structure and config`, `dependency surface is intentional`, `privileged surface is documented`, `sandbox safety defaults`, `secret scanning`, `unit tests 3.11`, `unit tests 3.12`, `integration tests (privileged)`, `documented behaviours hold`, `formatting and hygiene` — **10/10 pass**. The first attempt on this branch failed `repository structure and config` (stale `REPOSITORY_MAP.md` after the new files); fixed and re-run — evidence is the second run set, not a claim |
 
 ## 5. Unresolved risks and known limitations
 
@@ -99,7 +99,9 @@ metrics bind).  Documentation drift that made the docs unusable as evidence has 
 | `5cc2383` | (merge of `origin/arena/beaa36f9-dev-environment`, history preserved) |
 | `e9a07a8` | S-16 mount storm + S-1 offline netns |
 | `c15587a` | S-2/S-3/S-4/S-5/S-6/S-7/S-8/S-9/S-12/S-13/S-14/S-15 + runner stats attribution + 23 regression tests |
-| `a12a566`+ | security-model.md, recovery tests, doc drift, CLI browser fix |
+| `a12a566` | security-model.md, recovery tests, doc drift, CLI browser fix |
+| `8381dcb` | the six deliverables |
+| `da17f4c` | REPOSITORY_MAP.md regenerated (CI gate) |
 
 No force-pushes; all work is on the session branch `arena/15fd8d59-dev-environment`; `main` was
 never modified without approval.
