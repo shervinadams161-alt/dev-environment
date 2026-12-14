@@ -428,3 +428,28 @@ that installation succeeded:
 
 That last finding is the honest headline of this build: the isolation architecture was sound from early
 on, but *proof* of enforcement was missing for most of it.
+
+---
+
+## Phase 2 — production-readiness, security hardening & end-to-end validation (2026-12-14)
+
+Full engagement on this branch; deliverables are the six documents listed in
+`reports/production-readiness-report.md`.  Headline results (all **V**):
+
+* Baseline reproduced: 164 unit + 6 privileged tests green at `5cc2383`; every README capability
+  claim re-probed (see `reports/production-readiness-baseline.md`).
+* 13 defects found and 12 fixed + re-verified in this pass (S-1…S-16 minus the documented
+  non-goals): critical **S-16** (mount-propagation storm: 2^14 stacked cgroup2 mounts, exec
+  220 ms → 95 s, limits silently unenforced) and high **S-1** (offline exec in the host netns)
+  lead the list.  Fix verification for each: `reports/security-hardening-report.md`.
+* Post-fix suites: **187 unit + 8 privileged** green (`scripts/check-doc-numbers.py` OK).
+* Scenarios A–E all VERIFIED on the post-fix tree (`reports/integration-test-report.md`).
+* Performance recorded with no invented numbers (`reports/performance-baseline.md`): API 1.5 ms
+  median, exec 203 ms median (n=20), create 637 ms, OOM enforced at 128 MiB; browser cold start
+  and >1 concurrency explicitly NOT MEASURED.
+* `docs/security-model.md` created (it was referenced but missing) and every doc-drift item fixed.
+* `docs/agent-integration-contract.md` is the stable v1 contract; MCP evaluated and kept as an
+  optional adapter, HTTP is the primitive.
+
+The lesson from the prior phases held: "configured" is not "enforced" — and this pass added its
+mount-table twin: "bind-mounted once" is not "bind-mounted safely on a shared tree".
