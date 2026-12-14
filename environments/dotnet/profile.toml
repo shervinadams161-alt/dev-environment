@@ -1,0 +1,12 @@
+[profile]
+name = "dotnet"
+description = ".NET SDK (requires dot.net — blocked here)"
+base = "base"
+egress_profile = "base"
+
+[toolchains.dotnet]
+source = "apt"
+binary = "dotnet"
+verify = "dotnet --version"
+required_endpoints = ["dot.net"]
+note = "no .NET SDK is installed; apt and dot.net are unreachable"

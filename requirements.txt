@@ -1,0 +1,9 @@
+# SELF runtime requirements.
+#
+# The control plane is deliberately **stdlib only**. Everything it needs — HTTP server and client,
+# SQLite, JSON, cgroups, namespaces, Prometheus text format, the OTel span model — is in the Python
+# 3.11 standard library. That is a hard constraint here: there is no reachable apt mirror, and a
+# security-sensitive control plane should not need to download code to start.
+#
+# Therefore: no entries. If you add one, pin it with `==` and say why in reports/progress.md, because
+# every dependency is a supply-chain surface inside the thing that is supposed to be the safe layer.

@@ -1,0 +1,12 @@
+[profile]
+name = "php"
+description = "PHP runtime (requires packagist/apt — blocked here)"
+base = "base"
+egress_profile = "base"
+
+[toolchains.php]
+source = "apt"
+binary = "php"
+verify = "php --version"
+required_endpoints = ["deb.debian.org"]
+note = "PHP is not installed; apt mirror unreachable"

@@ -1,0 +1,43 @@
+# SELF environment profile: base
+# Minimal, always-available workspace: POSIX shell, coreutils, git, C toolchain.
+# Everything here was verified present during the environment audit.
+
+[profile]
+name = "base"
+description = "POSIX shell, coreutils, git and a C toolchain (gcc 12, make)"
+egress_profile = "base"
+
+[toolchains.shell]
+source = "system"
+binary = "sh"
+verify = "sh -c 'echo shell-ok'"
+
+[toolchains.git]
+source = "system"
+binary = "git"
+verify = "git --version"
+
+[toolchains.coreutils]
+source = "system"
+binary = "ls"
+verify = "ls --version | head -1"
+
+[toolchains.gcc]
+source = "system"
+binary = "gcc"
+verify = "gcc --version | head -1"
+
+[toolchains.make]
+source = "system"
+binary = "make"
+verify = "make --version | head -1"
+
+[toolchains.python3]
+source = "system"
+binary = "python3"
+verify = "python3 -c 'print(1+1)'"
+
+[toolchains.curl]
+source = "system"
+binary = "curl"
+verify = "curl --version | head -1"

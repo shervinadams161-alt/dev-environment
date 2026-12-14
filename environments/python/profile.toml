@@ -1,0 +1,52 @@
+# SELF environment profile: python
+# Inherits `base`. Python 3.11 is present; additional libraries come from PyPI (reachable).
+
+[profile]
+name = "python"
+description = "Python 3.11 with pip, venv, pytest and common quality tools"
+base = "base"
+egress_profile = "python"
+
+[env]
+PYTHONUNBUFFERED = "1"
+PYTHONDONTWRITEBYTECODE = "1"
+PIP_DISABLE_PIP_VERSION_CHECK = "1"
+
+[toolchains.python]
+source = "system"
+binary = "python3"
+verify = "python3 -c 'import sys; print(sys.version.split()[0])'"
+
+[toolchains.pip]
+source = "system"
+binary = "pip3"
+verify = "pip3 --version"
+
+[toolchains.pytest]
+source = "pip"
+packages = ["pytest==9.2.0"]
+binary = "pytest"
+verify = "python3 -m pytest --version"
+required_endpoints = ["pypi.org", "files.pythonhosted.org"]
+
+[toolchains.ruff]
+source = "pip"
+packages = ["ruff"]
+binary = "ruff"
+verify = "ruff --version"
+required_endpoints = ["pypi.org", "files.pythonhosted.org"]
+optional = true
+
+[toolchains.pip-audit]
+source = "pip"
+packages = ["pip-audit"]
+verify = "pip-audit --version"
+required_endpoints = ["pypi.org", "files.pythonhosted.org"]
+optional = true
+
+[toolchains.uv]
+source = "pip"
+packages = ["uv"]
+verify = "uv --version"
+required_endpoints = ["pypi.org", "files.pythonhosted.org"]
+optional = true

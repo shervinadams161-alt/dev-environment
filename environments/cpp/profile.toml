@@ -1,0 +1,37 @@
+# SELF environment profile: cpp
+# g++ 12 and make are present. clang/cmake/ninja are NOT installed and cannot be
+# (apt mirror unreachable) — declared here so the report is honest.
+
+[profile]
+name = "cpp"
+description = "C++ toolchain: g++ 12, make, plus optional clang/cmake when available"
+base = "base"
+egress_profile = "base"
+
+[toolchains.gpp]
+source = "system"
+binary = "g++"
+verify = "g++ --version | head -1"
+
+[toolchains.make]
+source = "system"
+binary = "make"
+verify = "make --version | head -1"
+
+[toolchains.clang]
+source = "apt"
+binary = "clang"
+verify = "clang --version | head -1"
+packages = ["clang"]
+required_endpoints = ["deb.debian.org"]
+optional = true
+note = "apt mirror unreachable; see reports/environment-audit.md DL-1"
+
+[toolchains.cmake]
+source = "apt"
+binary = "cmake"
+verify = "cmake --version | head -1"
+packages = ["cmake"]
+required_endpoints = ["deb.debian.org"]
+optional = true
+note = "apt mirror unreachable"
