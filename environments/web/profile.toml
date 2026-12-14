@@ -1,0 +1,27 @@
+# SELF environment profile: web
+# HTML/CSS/JS work: static file server, linting and formatting via npm.
+
+[profile]
+name = "web"
+description = "Front-end work: HTML/CSS/JS with a static server and formatters"
+base = "javascript"
+egress_profile = "javascript"
+
+[toolchains.node]
+source = "system"
+binary = "node"
+verify = "node --version"
+
+[toolchains.prettier]
+source = "npm"
+packages = ["prettier@3.4.2"]
+verify = "npx --no-install prettier --version"
+required_endpoints = ["registry.npmjs.org"]
+optional = true
+
+[toolchains.serve]
+source = "npm"
+packages = ["serve@14.2.4"]
+verify = "npx --no-install serve --version"
+required_endpoints = ["registry.npmjs.org"]
+optional = true

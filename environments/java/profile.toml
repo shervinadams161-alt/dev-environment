@@ -1,0 +1,12 @@
+[profile]
+name = "java"
+description = "Java toolchain (requires a JDK distribution host — blocked here)"
+base = "base"
+egress_profile = "base"
+
+[toolchains.jdk]
+source = "github-release"
+binary = "java"
+verify = "java -version"
+required_endpoints = ["api.adoptium.net"]
+note = "no JDK is installed and no reachable distribution host exists (reports/network-audit.md AP-4)"

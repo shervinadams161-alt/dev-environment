@@ -1,0 +1,205 @@
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so a new advisory against a pinned version surfaces even without a commit.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0          # full history: a secret removed in a later commit is still leaked
+
+      - name: Detect high-confidence secret patterns
+        run: |
+          python - <<'PY'
+          import re, subprocess, sys
+
+          # High-confidence patterns only. A noisy scanner gets muted, and a muted scanner catches
+          # nothing. Generic "long hex string" rules are deliberately excluded.
+          patterns = {
+              "GitHub token":        re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}"),
+              "GitHub fine-grained": re.compile(r"github_pat_[A-Za-z0-9_]{60,}"),
+              "AWS access key":      re.compile(r"AKIA[0-9A-Z]{16}"),
+              "private key block":   re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+              "Slack token":         re.compile(r"xox[baprs]-[0-9A-Za-z-]{10,}"),
+              "Google API key":      re.compile(r"AIza[0-9A-Za-z_-]{35}"),
+          }
+          allow = ("tests/", "docs/", "reports/", "SECURITY.md", "CONTRIBUTING.md",
+                   ".github/workflows/security.yml")
+
+          hits = []
+          for path in subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.split():
+              if path.startswith(allow):
+                  continue
+              try:
+                  text = open(path, encoding="utf-8", errors="ignore").read()
+              except OSError:
+                  continue
+              for name, pattern in patterns.items():
+                  for match in pattern.finditer(text):
+                      hits.append(f"{path}: possible {name}")
+          if hits:
+              print("\n".join(f"::error::{h}" for h in hits))
+              sys.exit(1)
+          print("no high-confidence secret patterns found")
+          PY
+
+  # NOTE: actions/dependency-review-action is deliberately NOT used here.
+  #
+  # It requires the repository's Dependency graph to be enabled, and it fails with "Dependency review is
+  # not supported on this repository" otherwise -- a failure that says nothing about this code. More
+  # importantly, this repository has *no* runtime dependencies (the control plane is stdlib-only, see
+  # requirements.txt), so a dependency-vulnerability gate has nothing to review. The real risk -- an
+  # accidental dependency creeping in -- is covered by `dependency-surface` below, which fails if
+  # requirements.txt stops being empty. That check is stronger here: it guards the invariant instead of
+  # scanning a list that is supposed to stay empty.
+
+  dependency-surface:
+    name: dependency surface is intentional
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Runtime must stay stdlib-only
+        # The control plane is stdlib-only by design: it is the security boundary, so every dependency
+        # is supply-chain surface inside the thing that is supposed to be the safe layer. Making this a
+        # CI check stops it from drifting silently.
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          body = [l.strip() for l in pathlib.Path("requirements.txt").read_text().splitlines()]
+          deps = [l for l in body if l and not l.startswith("#")]
+          if deps:
+              print(f"requirements.txt has runtime dependencies: {deps}")
+              print("If this is intentional, update reports/progress.md and this check together.")
+              sys.exit(1)
+          print("runtime dependency surface is empty (stdlib only) as intended")
+          PY
+
+      - name: Every pinned requirement has a version
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+          bad = []
+          for name in ("requirements-dev.txt", "requirements-browser.txt"):
+              for line in pathlib.Path(name).read_text().splitlines():
+                  line = line.strip()
+                  if not line or line.startswith("#"):
+                      continue
+                  if not re.search(r"@?\d+\.\d+", line):
+                      bad.append(f"{name}: unpinned -> {line}")
+          if bad:
+              print("\n".join(bad)); sys.exit(1)
+          print("all requirements pinned")
+          PY
+
+  permissions:
+    name: privileged surface is documented
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: sudo usage must be documented
+        # The control plane may use sudo for exactly cgroups and veth. A new, undocumented privileged
+        # operation is a security review failure, not a style issue.
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          ops_doc = pathlib.Path("docs/operations.md").read_text()
+
+          # Privilege escalation must be defined in exactly one module. Rather than pattern-matching
+          # "sudo" (which also appears in docstrings, help text and deny-lists), assert the invariant
+          # directly: only core/environment.py is allowed to spawn it.
+          CANONICAL = pathlib.Path("infrastructure/core/environment.py")
+          if not CANONICAL.is_file():
+              print("::error::core/environment.py (the privilege chokepoint) is missing"); sys.exit(1)
+          if "def run_privileged" not in CANONICAL.read_text():
+              print("::error::run_privileged is gone from the canonical module"); sys.exit(1)
+          if "def privilege_prefix" not in CANONICAL.read_text():
+              print("::error::privilege_prefix is gone; backends would hand-build sudo again"); sys.exit(1)
+
+          # Any module that *spawns* sudo must be the canonical one.
+          offenders = []
+          for path in pathlib.Path("infrastructure").rglob("*.py"):
+              if path == CANONICAL:
+                  continue
+              text = path.read_text()
+              if "_run([" in text and "sudo" in text:
+                  offenders.append(str(path))
+          if offenders:
+              print("direct sudo use (must go through core.environment.run_privileged):")
+              print("\n".join(sorted(set(offenders))))
+              sys.exit(1)
+          if "§9" not in ops_doc and "## 9." not in ops_doc:
+              print("privileges section missing from docs/operations.md")
+              sys.exit(1)
+          print("privileged operations go through run_privileged and are documented")
+          PY
+
+  sandbox-defaults:
+    name: sandbox safety defaults
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unsafe defaults must not be enabled in committed config
+        run: |
+          python - <<'PY'
+          import pathlib, sys, tomllib
+          cfg = tomllib.loads(pathlib.Path("configs/self.toml").read_text())
+          problems = []
+
+          if cfg.get("api", {}).get("bind") not in ("127.0.0.1", "::1", "localhost"):
+              problems.append("api.bind is not loopback in committed config (preview is a runtime concern)")
+          if "token" in cfg.get("api", {}):
+              problems.append("api.token must not be committed")
+          if cfg.get("network", {}).get("allow_all"):
+              problems.append("network.allow_all is enabled")
+          if cfg.get("network", {}).get("allow_private_targets"):
+              problems.append("network.allow_private_targets is enabled")
+          if cfg.get("runtime", {}).get("workspace_uid") == 0:
+              problems.append("workspace_uid is 0 (root)")
+          if cfg.get("runtime", {}).get("seccomp") is True:
+              problems.append("seccomp is advertised as enabled but is not implemented")
+
+          if problems:
+              print("\n".join(f"::error::{p}" for p in problems)); sys.exit(1)
+          print("committed configuration uses safe defaults")
+          PY
+
+      - name: Private ranges must stay denied in the allowlist
+        run: |
+          python - <<'PY'
+          import ipaddress, pathlib, sys, tomllib
+          policy = tomllib.loads(pathlib.Path("configs/egress-allowlist.toml").read_text())
+          allowed = policy.get("global", {}).get("allow", [])
+          bad = []
+          for host in allowed:
+              try:
+                  addr = ipaddress.ip_address(host)
+              except ValueError:
+                  continue        # a hostname, not a literal address
+              if addr.is_private or addr.is_link_local or addr.is_loopback:
+                  bad.append(host)
+          if bad:
+              print(f"::error::private/loopback addresses in allowlist: {bad}")
+              sys.exit(1)
+          print(f"{len(allowed)} allowlist entries, no private or link-local literals")
+          PY

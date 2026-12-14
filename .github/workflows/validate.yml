@@ -1,0 +1,142 @@
+name: validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  structure:
+    name: repository structure and config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python version gate (tomllib needs 3.11+)
+        run: python -c "import sys; assert sys.version_info[:2] >= (3, 11), sys.version"
+
+      - name: Compile every module
+        # Catches syntax errors in files no test happens to import.
+        run: python -m compileall -q infrastructure tests
+
+      - name: Import every infrastructure package
+        run: |
+          python - <<'PY'
+          import importlib, pathlib, sys
+          sys.path.insert(0, ".")
+          failed = []
+          for path in sorted(pathlib.Path("infrastructure").rglob("*.py")):
+              if path.name == "__init__.py" or "__pycache__" in str(path):
+                  continue
+              # Skip the Landlock helper: it is executed inside a sandbox via chroot, imports ctypes
+              # constants, and has no module-level side effects worth importing here.
+              if path.name == "landlock_helper.py":
+                  continue
+              module = str(path.with_suffix("")).replace("/", ".")
+              try:
+                  importlib.import_module(module)
+              except Exception as exc:
+                  failed.append(f"{module}: {type(exc).__name__}: {exc}")
+          if failed:
+              print("\n".join(failed))
+              raise SystemExit(1)
+          print("all modules import cleanly")
+          PY
+
+      - name: TOML files parse
+        run: |
+          python - <<'PY'
+          import pathlib, tomllib
+          files = list(pathlib.Path(".").rglob("*.toml"))
+          files = [f for f in files if ".venv" not in f.parts and "var" not in f.parts]
+          for f in files:
+              with f.open("rb") as h:
+                  tomllib.load(h)
+          print(f"{len(files)} TOML file(s) parse")
+          PY
+
+      - name: Required files present
+        run: |
+          for f in README.md LICENSE SECURITY.md CONTRIBUTING.md CHANGELOG.md \
+                   .gitignore .editorconfig .env.example requirements.txt \
+                   configs/self.toml configs/egress-allowlist.toml; do
+            [ -f "$f" ] || { echo "missing: $f"; exit 1; }
+          done
+          echo "all required files present"
+
+      - name: Every documented path exists
+        # A doc that references a file which does not exist is a lie in the repository.
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          missing = []
+          for doc in list(pathlib.Path("docs").glob("*.md")) + [pathlib.Path("README.md")]:
+              for m in re.finditer(r'`((?:infrastructure|configs|scripts|tests|environments)/[A-Za-z0-9_./-]+)`',
+                                   doc.read_text()):
+                  rel = m.group(1)
+                  if not pathlib.Path(rel).exists():
+                      missing.append(f"{doc}: {rel}")
+          if missing:
+              print("\n".join(missing)); raise SystemExit(1)
+          print("all documented paths resolve")
+          PY
+
+      - name: Documented numbers match the implementation
+        # The README claimed "18 endpoints" and "132 tests" while the code had 19 and 160, and nothing
+        # noticed. Prose cannot be type-checked, but a stated count can be: this derives each number from
+        # its source of truth (the router, pytest's collection) and fails on any disagreement.
+        run: python scripts/check-doc-numbers.py
+
+      - name: Repository map is up to date
+        # docs/REPOSITORY_MAP.md is the single file an AI agent reads to find its way around. A stale
+        # map is worse than none: it points at files that moved and omits files that were added.
+        run: python scripts/repo-map.py --check
+
+      - name: Shell scripts are syntactically valid
+        run: |
+          fail=0
+          for s in scripts/*.sh; do
+            sh -n "$s" || { echo "syntax error: $s"; fail=1; }
+          done
+          exit $fail
+
+  lint:
+    name: formatting and hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: No trailing whitespace or CRLF in source
+        run: |
+          bad=$(git ls-files -z '*.py' '*.toml' '*.sh' '*.yml' '*.md' \
+                | xargs -0 grep -nI $'\r' || true)
+          if [ -n "$bad" ]; then echo "$bad"; echo "CRLF line endings found"; exit 1; fi
+          echo "line endings clean"
+
+      - name: Files end with a newline
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            [ -s "$f" ] || continue
+            [ "$(tail -c 1 "$f" | od -An -c | tr -d ' ')" = '\n' ] || { echo "no final newline: $f"; fail=1; }
+          done < <(git ls-files '*.py' '*.toml' '*.sh' '*.md' '*.yml')
+          exit $fail
+
+      - name: No committed secrets or runtime state
+        run: |
+          fail=0
+          git ls-files | grep -E '(^|/)\.env$' && { echo ".env is committed"; fail=1; }
+          git ls-files | grep -E 'var/(state|workspaces|logs|images)/[^.]' && { echo "runtime state committed"; fail=1; }
+          git ls-files | grep -E '\.(pem|key|p12)$' && { echo "key material committed"; fail=1; }
+          exit $fail

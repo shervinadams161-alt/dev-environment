@@ -1,0 +1,25 @@
+# SELF environment profile: browser
+# Headless Chromium provisioned from npm (@sparticuz/chromium) because the Playwright CDN
+# is blocked and apt is unavailable. Verified working during the audit.
+
+[profile]
+name = "browser"
+description = "Headless Chromium + Playwright client for screenshots and UI tests"
+base = "javascript"
+egress_profile = "browser"
+
+[env]
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
+PLAYWRIGHT_BROWSERS_PATH = "0"
+
+[toolchains.playwright-core]
+source = "npm"
+packages = ["playwright-core@1.49.1"]
+verify = "node -e \"require('playwright-core');console.log('ok')\""
+required_endpoints = ["registry.npmjs.org"]
+
+[toolchains.chromium]
+source = "npm"
+packages = ["@sparticuz/chromium@131.0.1"]
+verify = "node -e \"require('@sparticuz/chromium');console.log('ok')\""
+required_endpoints = ["registry.npmjs.org"]

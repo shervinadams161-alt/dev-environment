@@ -1,0 +1,12 @@
+#!/bin/sh
+# Convenience launcher so `scripts/self ...` works without activating the venv.
+#
+# Prefers the project venv (reproducible) and falls back to the system interpreter (stdlib-only
+# runtime). Never installs anything.
+set -eu
+REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$REPO_ROOT"
+if [ -x .venv/bin/python ]; then
+    exec .venv/bin/python -m infrastructure.api.cli "$@"
+fi
+exec python3 -m infrastructure.api.cli "$@"

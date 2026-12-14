@@ -1,0 +1,66 @@
+# SELF — egress allowlist
+#
+# The gateway in infrastructure/networking/proxy.py refuses any destination not present in
+# `global.allow` (and, when a workspace has a profile, not present in that profile's list either).
+# Private, loopback, link-local (including the cloud metadata address 169.254.169.254) and CGNAT
+# ranges are denied in code — adding them here cannot open them.
+#
+# This file reflects the endpoints verified reachable on 2026-12-13 (reports/network-audit.md).
+# Endpoints that were verified BLOCKED are listed, commented out, with the report reference, so the
+# policy documents reality instead of aspiration.
+
+[global]
+allow = [
+  # Python packaging (verified reachable)
+  "pypi.org",
+  "files.pythonhosted.org",
+  "pypi.python.org",
+  # Node packaging (verified reachable)
+  "registry.npmjs.org",
+  "registry.yarnpkg.com",
+  # Source control / forge (verified reachable)
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+]
+deny_override = []          # informational only; the code-level deny list always wins
+
+# Per-profile narrowing: a workspace created from a profile may only reach the intersection of
+# this list and `global.allow`.
+[profiles.base]
+allow = ["github.com", "api.github.com", "codeload.github.com"]
+
+[profiles.python]
+allow = ["github.com", "api.github.com", "codeload.github.com",
+         "pypi.org", "files.pythonhosted.org", "pypi.python.org"]
+
+[profiles.javascript]
+allow = ["github.com", "api.github.com", "codeload.github.com",
+         "registry.npmjs.org", "registry.yarnpkg.com"]
+
+[profiles.browser]
+allow = ["github.com", "api.github.com", "registry.npmjs.org"]
+
+[profiles.offline]
+allow = []                  # no egress at all
+
+# --- verified BLOCKED on 2026-12-13 (do not enable; they will not work here) ---------------
+# "cdn.playwright.dev"          # Playwright browser CDN      -> reports/network-audit.md §3
+# "deb.debian.org"              # Debian apt mirror            -> reports/environment-audit.md DL-1
+# "security.debian.org"         # Debian security updates      -> DL-1
+#
+# GitHub's asset CDN. DNS resolves and TCP connects, but the TLS handshake is reset by the provider
+# egress layer (verified 2026-12-13 from *outside* SELF's gateway too — `curl` to these hosts returns
+# 000 / SSL_ERROR_SYSCALL while https://github.com/ returns 200). Consequence: github.com loads and
+# renders, but unstyled, because its CSS/fonts/images live on these hosts.
+# "github.githubassets.com"     # GitHub CSS/JS/avatars       -> reports/network-audit.md §4
+# "avatars.githubusercontent.com"   # user avatars            -> §4
+# "raw.githubusercontent.com"       # raw file content        -> §4
+# "objects.githubusercontent.com"   # release assets          -> §4
+# "static.rust-lang.org"        # Rust toolchain               -> AP-4
+# "proxy.golang.org"            # Go modules                   -> AP-4
+# "repo1.maven.org"             # Maven Central                -> AP-4
+# "registry-1.docker.io"        # Docker Hub                   -> AP-5
+# "dl.min.io"                   # MinIO                        -> AP-5
+# "storage.googleapis.com"      # GCS                          -> AP-2
+# "raw.githubusercontent.com"   # GitHub raw                   -> AP-2

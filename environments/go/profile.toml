@@ -1,0 +1,18 @@
+# SELF environment profile: go
+# DECLARED ONLY in this environment: proxy.golang.org and go.dev are unreachable.
+# The profile is honest about that — `self profiles --check` reports it unavailable
+# instead of failing at install time. See reports/network-audit.md (AP-4).
+
+[profile]
+name = "go"
+description = "Go toolchain (requires go.dev/proxy.golang.org — blocked here)"
+base = "base"
+egress_profile = "base"
+
+[toolchains.go]
+source = "github-release"
+binary = "go"
+version = "1.23.4"
+verify = "go version"
+required_endpoints = ["go.dev"]
+note = "go.dev and proxy.golang.org are not reachable from this sandbox (reports/network-audit.md AP-4)"
