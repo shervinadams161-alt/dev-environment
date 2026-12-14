@@ -21,21 +21,21 @@ Reading the implementation first will make it look more complete than it is. The
 
 The repository is public. No authentication is required for any of these.
 
-Reference used for these links: `arena/beaa36f9-dev-environment`.
+Reference used for these links: `arena/15fd8d59-dev-environment`.
 
 ```
 # whole tree as a tarball: one request for every file
-https://codeload.github.com/shervinadams161-alt/dev-environment/tar.gz/refs/heads/arena/beaa36f9-dev-environment
+https://codeload.github.com/shervinadams161-alt/dev-environment/tar.gz/refs/heads/arena/15fd8d59-dev-environment
 
 # one file's raw content
-https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<path>?ref=arena/beaa36f9-dev-environment
+https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<path>?ref=arena/15fd8d59-dev-environment
     with header:  Accept: application/vnd.github.raw
 
 # metadata / directory listing
-https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<dir>?ref=arena/beaa36f9-dev-environment
+https://api.github.com/repos/shervinadams161-alt/dev-environment/contents/<dir>?ref=arena/15fd8d59-dev-environment
 
 # browse in a browser
-https://github.com/shervinadams161-alt/dev-environment/tree/arena/beaa36f9-dev-environment
+https://github.com/shervinadams161-alt/dev-environment/tree/arena/15fd8d59-dev-environment
 ```
 
 Unauthenticated GitHub API requests are limited to 60 per hour per IP. Prefer the tarball for a
@@ -45,7 +45,7 @@ full read; it is a single request.
 
 ## Contents
 
-**112 tracked files.** Sized so you can plan a read without fetching them.
+**121 tracked files.** Sized so you can plan a read without fetching them.
 
 Sizes and first lines come from the Git index and from a bounded read of each file, so they
 cannot drift from the tree. Symbolic links are reported as links and their targets are never
@@ -74,7 +74,7 @@ opened.
 | `reports/implementation-notes.md` | 28 KB | This file records defects discovered *while building* SELF, because several were only visible by actually |
 | `reports/implementation-roadmap.md` | 11 KB | The roadmap is deliberately reorganised around the audit findings rather than the brief's ordering, because |
 | `reports/network-audit.md` | 10 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
-| `reports/progress.md` | 23 KB | inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is |
+| `reports/progress.md` | 24 KB | inspect → analyse → plan → implement → test → fix → retest → document loop. Every claim below is |
 | `reports/repository-map-audit.md` | 9 KB | > ## ⚠️ HISTORICAL RECORD — ALL FINDINGS BELOW ARE FIXED |
 | `reports/repository-map-fix-report.md` | 17 KB | Companion to `reports/repository-map-audit.md`, which lists what was wrong. This document records what was |
 | `reports/security-audit.md` | 9 KB | Legend: **VF** verified · **DL** limitation · **PP** potential problem · **RI** recommendation · **AP** needs  |
@@ -126,8 +126,8 @@ opened.
 | `infrastructure/execution_runtime/cgroups.py` | 11 KB | cgroup v2 resource control. |
 | `infrastructure/execution_runtime/env.py` | 4 KB | Environment construction for sandboxed processes. |
 | `infrastructure/execution_runtime/local_backend.py` | 5 KB | Local backend — no isolation. |
-| `infrastructure/execution_runtime/namespace_backend.py` | 25 KB | Namespace sandbox backend. |
-| `infrastructure/execution_runtime/runner.py` | 13 KB | Execution supervision: spawn, limit, capture, time out, audit. |
+| `infrastructure/execution_runtime/namespace_backend.py` | 27 KB | Namespace sandbox backend. |
+| `infrastructure/execution_runtime/runner.py` | 16 KB | Execution supervision: spawn, limit, capture, time out, audit. |
 | `infrastructure/security/landlock_helper.py` | 10 KB | Landlock enforcement helper — runs *inside* the sandbox chroot, before the payload. |
 
 ### Infrastructure — workspaces and networking
@@ -137,11 +137,11 @@ opened.
 | File | Size | Starts with |
 |---|---|---|
 | `infrastructure/networking/dns.py` | 12 KB | Workspace DNS policy. |
-| `infrastructure/networking/netns.py` | 17 KB | Per-workspace network namespaces. |
-| `infrastructure/networking/policy.py` | 12 KB | Egress policy: which destinations a workspace may reach. |
-| `infrastructure/networking/proxy.py` | 18 KB | SELF egress gateway. |
+| `infrastructure/networking/netns.py` | 20 KB | Per-workspace network namespaces. |
+| `infrastructure/networking/policy.py` | 14 KB | Egress policy: which destinations a workspace may reach. |
+| `infrastructure/networking/proxy.py` | 20 KB | SELF egress gateway. |
 | `infrastructure/workspace_manager/__init__.py` | 458 B | Workspace manager: lifecycle, isolation wiring and persistence. |
-| `infrastructure/workspace_manager/manager.py` | 39 KB | Workspace lifecycle orchestration. |
+| `infrastructure/workspace_manager/manager.py` | 44 KB | Workspace lifecycle orchestration. |
 | `infrastructure/workspace_manager/models.py` | 9 KB | Workspace domain model and state machine. |
 
 ### Infrastructure — services
@@ -151,8 +151,8 @@ opened.
 | File | Size | Starts with |
 |---|---|---|
 | `infrastructure/api/__init__.py` | 5 KB | The unified API: one HTTP surface over every SELF component. |
-| `infrastructure/api/cli.py` | 17 KB | ``self`` — the command-line interface. |
-| `infrastructure/api/server.py` | 35 KB | Unified HTTP API for SELF, on the standard library only. |
+| `infrastructure/api/cli.py` | 18 KB | ``self`` — the command-line interface. |
+| `infrastructure/api/server.py` | 37 KB | Unified HTTP API for SELF, on the standard library only. |
 | `infrastructure/monitoring/__init__.py` | 2 KB | Monitoring: metrics, tracing, log aggregation and health. |
 | `infrastructure/monitoring/health.py` | 9 KB | Health checks: what SELF can actually prove about itself right now. |
 | `infrastructure/monitoring/logs.py` | 8 KB | Log aggregation: one queryable view over every log stream SELF produces. |
@@ -191,12 +191,14 @@ opened.
 | File | Size | Starts with |
 |---|---|---|
 | `tests/conftest.py` | 2 KB | Pytest configuration and shared fixtures. |
+| `tests/integration/test_recovery.py` | 4 KB | Integration test: ``scripts/recovery/recover.sh`` must remove orphans only. |
 | `tests/integration/test_resource_limits.py` | 7 KB | Integration test: cgroup limits must be *enforced*, not merely configured. |
 | `tests/unit/test_api.py` | 19 KB | Tests for infrastructure.api. |
 | `tests/unit/test_cli.py` | 7 KB | Tests for the ``self`` CLI. |
 | `tests/unit/test_core.py` | 9 KB | Tests for host capability detection and configuration loading. |
 | `tests/unit/test_monitoring.py` | 13 KB | Tests for infrastructure.monitoring. |
 | `tests/unit/test_repo_map.py` | 25 KB | Tests for ``scripts/repo-map.py``. |
+| `tests/unit/test_security_fixes.py` | 8 KB | Regression tests for the Phase 7 verified fixes (reports/security-hardening-report.md). |
 | `tests/unit/test_storage.py` | 10 KB | Durable-state tests: SQLite persistence, schema, audit and recovery. |
 
 ### Tooling and CI
@@ -212,7 +214,7 @@ opened.
 | `scripts/check-doc-numbers.py` | 7 KB | Check that numeric claims in the documentation match the implementation. |
 | `scripts/cleanup-mounts.sh` | 2 KB | set -eu |
 | `scripts/install.sh` | 7 KB | set -eu |
-| `scripts/recovery/recover.sh` | 7 KB | set -eu |
+| `scripts/recovery/recover.sh` | 10 KB | set -eu |
 | `scripts/repo-map.py` | 25 KB | Generate ``docs/REPOSITORY_MAP.md`` — a single file that lets an AI read this repository. |
 | `scripts/run-tests.sh` | 1 KB | set -eu |
 | `scripts/self` | 446 B | set -eu |
@@ -227,12 +229,19 @@ opened.
 | `artifacts/logs/.gitkeep` | 0 B |  |
 | `artifacts/screenshots/.gitkeep` | 0 B |  |
 | `artifacts/tests/.gitkeep` | 0 B |  |
+| `docs/agent-integration-contract.md` | 10 KB | (`arena/15fd8d59-dev-environment`).  This document is the contract an AI agent (or any automation) |
+| `docs/security-model.md` | 6 KB | This document states what the sandbox **guarantees**, what it **does not guarantee**, and where the |
 | `infrastructure/__init__.py` | 460 B | SELF infrastructure package. |
 | `infrastructure/browser/__init__.py` | 466 B | Browser automation: Chromium provisioning (npm) and sandboxed capture. |
 | `infrastructure/browser/driver.mjs` | 6 KB | import { createRequire } from 'node:module'; |
 | `infrastructure/browser/driver.py` | 12 KB | Browser automation through the workspace sandbox. |
 | `infrastructure/browser/provision.py` | 10 KB | Chromium provisioning without apt or the Playwright CDN. |
+| `reports/integration-test-report.md` | 6 KB | instance (or the manager directly where noted), on the audit host.  Workspace ids, snapshot ids |
+| `reports/performance-baseline.md` | 4 KB | in this engagement; nothing is extrapolated or estimated.  Where a metric was not measured it says |
+| `reports/production-readiness-baseline.md` | 7 KB | does* versus what its documentation *claims*, before any hardening work. |
+| `reports/production-readiness-report.md` | 7 KB | [`production-readiness-baseline.md`](production-readiness-baseline.md) · |
 | `reports/publication-verification.md` | 8 KB | This document exists because a review asserted that the published branch still contained the old |
+| `reports/security-hardening-report.md` | 14 KB | Method: white-box review of every isolation layer plus black-box reproduction against a live |
 | `requirements-browser.txt` | 637 B | @sparticuz/chromium@131.0.1 |
 | `requirements-dev.txt` | 502 B | pytest==9.2.0 |
 | `requirements.txt` | 614 B |  |
